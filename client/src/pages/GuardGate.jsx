@@ -1,10 +1,10 @@
 /**
  * Gate security console paired with the accessible Sidebar & mobile drawer.
- * Verifies 6-digit visitor passes via POST /api/visitors/verify for check-in/out
- * and displays live inside-community visitor logs.
+ * Verifies 6-digit visitor passes via POST /api/visitors/verify, displays live
+ * inside-community logs, and shows staff-visible notices in a dedicated tab.
  */
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardList, LogIn, ShieldCheck, Users } from "lucide-react";
+import { Bell, ClipboardList, LogIn, Pin, ShieldCheck, Users } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
@@ -18,6 +18,7 @@ export default function GuardGate() {
 
   const [passCode, setPassCode] = useState("");
   const [passes, setPasses] = useState([]);
+  const [notices, setNotices] = useState([]);
   const [feedback, setFeedback] = useState({ type: "", message: "" });
 
   const activeVisitors = passes.filter((p) => p.status === "Checked In");
@@ -31,24 +32,38 @@ export default function GuardGate() {
       badgeCount: activeVisitors.length,
     },
     { id: "history", label: "All Passes Log", icon: ClipboardList },
+    {
+      id: "notices",
+      label: "Notices",
+      icon: Bell,
+      badgeCount: notices.length,
+    },
   ];
 
   const activeNavItem =
     navItems.find((item) => item.id === activeSection) || navItems[0];
   useDocumentTitle(`${activeNavItem.label} — Gate`, activeVisitors.length);
 
-  const loadGateLog = useCallback(async () => {
-    try {
-      const { data } = await apiClient.get("/visitors");
-      setPasses(data?.passes || []);
-    } catch {
+  const loadGateData = useCallback(async () => {
+    const [passesRes, noticesRes] = await Promise.allSettled([
+      apiClient.get("/visitors"),
+      apiClient.get("/notices"),
+    ]);
+
+    if (passesRes.status === "fulfilled") {
+      setPasses(passesRes.value.data?.passes || []);
+    } else {
       setFeedback({ type: "error", message: "Unable to load visitor passes." });
+    }
+
+    if (noticesRes.status === "fulfilled") {
+      setNotices(noticesRes.value.data?.notices || []);
     }
   }, []);
 
   useEffect(() => {
-    loadGateLog();
-  }, [loadGateLog]);
+    loadGateData();
+  }, [loadGateData]);
 
   const handleVerifyPass = async (codeOverride = null) => {
     const cleaned = (codeOverride ?? passCode).trim();
@@ -73,7 +88,7 @@ export default function GuardGate() {
             ? `Visitor ${cleaned} checked in.`
             : `Visitor ${cleaned} checked out.`,
       });
-      loadGateLog();
+      loadGateData();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -98,7 +113,7 @@ export default function GuardGate() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
           title={activeNavItem.label}
-          subtitle="Gate Security • Verify 6-digit resident passes for entry & exit"
+          subtitle="Gate Security • Verify 6-digit resident passes & view staff notices"
           statusLabel={`${activeVisitors.length} Inside`}
           isMobileMenuOpen={isMobileMenuOpen}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
@@ -244,6 +259,42 @@ export default function GuardGate() {
                         )}
                       </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeSection === "notices" && (
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+                <Bell className="h-4 w-4 text-[#D96B43]" />
+                Staff & Community Notices
+              </h2>
+              {notices.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  No staff-visible notices published right now.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {notices.map((notice) => (
+                    <article
+                      key={notice._id}
+                      className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18222B]">
+                          {notice.pinned && (
+                            <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
+                          )}
+                          {notice.title}
+                        </h3>
+                        <StatusBadge status={notice.category} />
+                      </div>
+                      <p className="mt-2 text-sm text-[#5A6872]">
+                        {notice.body}
+                      </p>
+                    </article>
                   ))}
                 </div>
               )}

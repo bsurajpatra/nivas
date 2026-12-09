@@ -1,8 +1,19 @@
 /**
  * Mongoose model for bookable community amenities (e.g., Badminton Court, Clubhouse).
- * Stores operating hours, slot duration, and weekly per-flat booking quota invariants.
+ * Keeps amenity rules separate from notices and splits visibility into two independent
+ * dimensions: audienceVisibility (who can access) and listingVisibility (active vs archived).
  */
 import mongoose from "mongoose";
+
+export const AMENITY_AUDIENCE_VISIBILITIES = Object.freeze([
+  "all_residents",
+  "committee_only",
+]);
+
+export const AMENITY_LISTING_VISIBILITIES = Object.freeze([
+  "active",
+  "archived",
+]);
 
 const amenitySchema = new mongoose.Schema(
   {
@@ -38,6 +49,18 @@ const amenitySchema = new mongoose.Schema(
       type: Number,
       default: 2,
       min: 1,
+    },
+    // Audience / scope visibility: controls which user groups may view and book this amenity.
+    audienceVisibility: {
+      type: String,
+      enum: AMENITY_AUDIENCE_VISIBILITIES,
+      default: "all_residents",
+    },
+    // Listing / publication visibility: controls whether the amenity is active or archived.
+    listingVisibility: {
+      type: String,
+      enum: AMENITY_LISTING_VISIBILITIES,
+      default: "active",
     },
   },
   { timestamps: true }

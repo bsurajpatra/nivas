@@ -1,8 +1,12 @@
 /**
- * Bookings controller managing amenities, slot generation, weekly flat quotas,
+ * Bookings & Amenities controller managing amenity catalogs, split visibility controls
+ * (audienceVisibility + listingVisibility), slot generation, weekly flat quotas,
  * atomic double-booking prevention (11000 -> 409), and cancellations.
  */
-import Amenity from "../models/Amenity.js";
+import Amenity, {
+  AMENITY_AUDIENCE_VISIBILITIES,
+  AMENITY_LISTING_VISIBILITIES,
+} from "../models/Amenity.js";
 import Booking from "../models/Booking.js";
 
 function formatHourMinutes(totalMinutes) {
@@ -38,11 +42,64 @@ function getWeekBounds(dateStr) {
 }
 
 /**
- * GET /api/bookings/amenities
+ * Validates independent amenity visibility fields when supplied in request payloads.
  */
-export async function listAmenities(_req, res, next) {
+function validateAmenityVisibilityFields({ audienceVisibility, listingVisibility }) {
+  if (
+    audienceVisibility !== undefined &&
+    !AMENITY_AUDIENCE_VISIBILITIES.includes(audienceVisibility)
+  ) {
+    return `Invalid audienceVisibility. Allowed: ${AMENITY_AUDIENCE_VISIBILITIES.join(", ")}.`;
+  }
+  if (
+    listingVisibility !== undefined &&
+    !AMENITY_LISTING_VISIBILITIES.includes(listingVisibility)
+  ) {
+    return `Invalid listingVisibility. Allowed: ${AMENITY_LISTING_VISIBILITIES.join(", ")}.`;
+  }
+  return null;
+}
+
+/**
+ * GET /api/bookings/amenities (and /api/amenities)
+ * Admins see all amenities (optionally filtered by audienceVisibility / listingVisibility).
+ * Residents and non-admins only see amenities with audienceVisibility="all_residents"
+ * AND listingVisibility="active".
+ */
+export async function listAmenities(req, res, next) {
   try {
-    const amenities = await Amenity.find().sort({ name: 1 });
+    const filter = {};
+
+    if (req.user.role === "admin") {
+      const { audienceVisibility, listingVisibility } = req.query;
+      const validationError = validateAmenityVisibilityFields({
+        audienceVisibility,
+        listingVisibility,
+      });
+      if (validationError) {
+        return res.status(400).json({ success: false, message: validationError });
+      }
+      if (audienceVisibility) filter.audienceVisibility = audienceVisibility;
+      if (listingVisibility) filter.listingVisibility = listingVisibility;
+    } else {
+      // Treat legacy records missing visibility fields as default "all_residents" + "active".
+      filter.$and = [
+        {
+          $or: [
+            { audienceVisibility: "all_residents" },
+            { audienceVisibility: { $exists: false } },
+          ],
+        },
+        {
+          $or: [
+            { listingVisibility: "active" },
+            { listingVisibility: { $exists: false } },
+          ],
+        },
+      ];
+    }
+
+    const amenities = await Amenity.find(filter).sort({ name: 1 });
     return res.status(200).json({ success: true, amenities });
   } catch (err) {
     return next(err);
@@ -51,6 +108,7 @@ export async function listAmenities(_req, res, next) {
 
 /**
  * POST /api/bookings/amenities (admin only)
+ * Creates an amenity with independent audienceVisibility and listingVisibility settings.
  */
 export async function createAmenity(req, res, next) {
   try {
@@ -61,6 +119,8 @@ export async function createAmenity(req, res, next) {
       closeHour,
       slotDurationMins,
       maxBookingsPerFlatPerWeek,
+      audienceVisibility,
+      listingVisibility,
     } = req.body;
 
     if (!name || openHour === undefined || closeHour === undefined) {
@@ -77,6 +137,14 @@ export async function createAmenity(req, res, next) {
       });
     }
 
+    const visibilityError = validateAmenityVisibilityFields({
+      audienceVisibility,
+      listingVisibility,
+    });
+    if (visibilityError) {
+      return res.status(400).json({ success: false, message: visibilityError });
+    }
+
     const amenity = await Amenity.create({
       name: String(name).trim(),
       description: description ? String(description).trim() : "",
@@ -86,6 +154,8 @@ export async function createAmenity(req, res, next) {
       maxBookingsPerFlatPerWeek: maxBookingsPerFlatPerWeek
         ? Number(maxBookingsPerFlatPerWeek)
         : undefined,
+      audienceVisibility: audienceVisibility || undefined,
+      listingVisibility: listingVisibility || undefined,
     });
 
     return res.status(201).json({ success: true, amenity });
@@ -95,8 +165,54 @@ export async function createAmenity(req, res, next) {
 }
 
 /**
+ * PATCH /api/bookings/amenities/:id/visibility (admin only)
+ * Updates audienceVisibility and/or listingVisibility independently without altering schedules.
+ */
+export async function updateAmenityVisibility(req, res, next) {
+  try {
+    const { audienceVisibility, listingVisibility } = req.body;
+
+    if (audienceVisibility === undefined && listingVisibility === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide audienceVisibility and/or listingVisibility to update.",
+      });
+    }
+
+    const visibilityError = validateAmenityVisibilityFields({
+      audienceVisibility,
+      listingVisibility,
+    });
+    if (visibilityError) {
+      return res.status(400).json({ success: false, message: visibilityError });
+    }
+
+    const amenity = await Amenity.findById(req.params.id);
+    if (!amenity) {
+      return res.status(404).json({
+        success: false,
+        message: "Amenity not found.",
+      });
+    }
+
+    if (audienceVisibility !== undefined) {
+      amenity.audienceVisibility = audienceVisibility;
+    }
+    if (listingVisibility !== undefined) {
+      amenity.listingVisibility = listingVisibility;
+    }
+
+    await amenity.save();
+    return res.status(200).json({ success: true, amenity });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
  * GET /api/bookings/slots?amenityId=...&date=YYYY-MM-DD
  * Generates time slots between openHour and closeHour and marks booked ones.
+ * Blocks residents from inspecting slots of committee-only or archived amenities.
  */
 export async function getSlots(req, res, next) {
   try {
@@ -114,6 +230,21 @@ export async function getSlots(req, res, next) {
         success: false,
         message: "Amenity not found.",
       });
+    }
+
+    if (req.user.role !== "admin") {
+      if (amenity.audienceVisibility !== "all_residents") {
+        return res.status(403).json({
+          success: false,
+          message: "Forbidden: this amenity is restricted to committee visibility.",
+        });
+      }
+      if (amenity.listingVisibility !== "active") {
+        return res.status(400).json({
+          success: false,
+          message: "This amenity is currently archived and unavailable for booking.",
+        });
+      }
     }
 
     const activeBookings = await Booking.find({
@@ -159,7 +290,7 @@ export async function listBookings(req, res, next) {
   try {
     const filter = req.user.role === "admin" ? {} : { flatId: req.user.flatId };
     const bookings = await Booking.find(filter)
-      .populate("amenityId", "name")
+      .populate("amenityId", "name audienceVisibility listingVisibility")
       .populate("flatId", "block flatNumber")
       .sort({ date: -1, startTime: -1 });
 
@@ -171,7 +302,8 @@ export async function listBookings(req, res, next) {
 
 /**
  * POST /api/bookings (resident only)
- * Enforces resident flat ownership, slot alignment, weekly quota, and unique active slot invariant.
+ * Enforces flat ownership, active+resident-visible amenity checks, slot alignment,
+ * weekly quota, and unique active slot invariant.
  */
 export async function createBooking(req, res, next) {
   try {
@@ -202,6 +334,20 @@ export async function createBooking(req, res, next) {
       return res.status(404).json({
         success: false,
         message: "Amenity not found.",
+      });
+    }
+
+    if (amenity.audienceVisibility !== "all_residents") {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: this amenity is restricted to committee visibility.",
+      });
+    }
+
+    if (amenity.listingVisibility !== "active") {
+      return res.status(400).json({
+        success: false,
+        message: "This amenity is archived and cannot accept new bookings.",
       });
     }
 

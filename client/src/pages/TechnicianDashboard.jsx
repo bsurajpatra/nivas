@@ -1,10 +1,10 @@
 /**
  * Technician dashboard paired with the accessible Sidebar & mobile drawer.
- * Displays assigned maintenance tickets and drives Assigned -> In Progress -> Resolved
- * via /api/tickets/:id/status with resolution notes and optional resolvedImage upload.
+ * Displays assigned maintenance tickets, completed repairs, and staff-visible Notices,
+ * keeping each section independent and synchronized with useDocumentTitle.
  */
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Play, Upload, Wrench } from "lucide-react";
+import { Bell, CheckCircle2, Pin, Play, Upload, Wrench } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
@@ -19,6 +19,7 @@ export default function TechnicianDashboard() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   const [tickets, setTickets] = useState([]);
+  const [notices, setNotices] = useState([]);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState({});
   const [resolvedImages, setResolvedImages] = useState({});
@@ -44,27 +45,41 @@ export default function TechnicianDashboard() {
       icon: CheckCircle2,
       badgeCount: completedTickets.length,
     },
+    {
+      id: "notices",
+      label: "Notices",
+      icon: Bell,
+      badgeCount: notices.length,
+    },
   ];
 
   const activeNavItem =
     navItems.find((item) => item.id === activeSection) || navItems[0];
   useDocumentTitle(`${activeNavItem.label} — Technician`, activeTickets.length);
 
-  const loadQueue = useCallback(async () => {
-    try {
-      const { data } = await apiClient.get("/tickets");
-      setTickets(data?.tickets || []);
-    } catch {
+  const loadData = useCallback(async () => {
+    const [ticketsRes, noticesRes] = await Promise.allSettled([
+      apiClient.get("/tickets"),
+      apiClient.get("/notices"),
+    ]);
+
+    if (ticketsRes.status === "fulfilled") {
+      setTickets(ticketsRes.value.data?.tickets || []);
+    } else {
       setFeedback({
         type: "error",
         message: "Unable to load assigned tickets.",
       });
     }
+
+    if (noticesRes.status === "fulfilled") {
+      setNotices(noticesRes.value.data?.notices || []);
+    }
   }, []);
 
   useEffect(() => {
-    loadQueue();
-  }, [loadQueue]);
+    loadData();
+  }, [loadData]);
 
   const handleStartWork = async (ticketId) => {
     setFeedback({ type: "", message: "" });
@@ -77,7 +92,7 @@ export default function TechnicianDashboard() {
         type: "success",
         message: "Ticket moved to In Progress.",
       });
-      loadQueue();
+      loadData();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -101,7 +116,7 @@ export default function TechnicianDashboard() {
         headers: { "Content-Type": "multipart/form-data" },
       });
       setFeedback({ type: "success", message: "Ticket marked as Resolved." });
-      loadQueue();
+      loadData();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -128,7 +143,7 @@ export default function TechnicianDashboard() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
           title={activeNavItem.label}
-          subtitle="Technician Portal • Start repairs & upload completion photos"
+          subtitle="Technician Portal • Start repairs, upload completion photos & view staff notices"
           statusLabel={`${activeTickets.length} Active`}
           isMobileMenuOpen={isMobileMenuOpen}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
@@ -154,7 +169,41 @@ export default function TechnicianDashboard() {
             </div>
           )}
 
-          {displayedTickets.length === 0 ? (
+          {activeSection === "notices" ? (
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+                <Bell className="h-4 w-4 text-[#D96B43]" />
+                Staff & Community Notices
+              </h2>
+              {notices.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  No staff-visible notices published right now.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {notices.map((notice) => (
+                    <article
+                      key={notice._id}
+                      className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18222B]">
+                          {notice.pinned && (
+                            <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
+                          )}
+                          {notice.title}
+                        </h3>
+                        <StatusBadge status={notice.category} />
+                      </div>
+                      <p className="mt-2 text-sm text-[#5A6872]">
+                        {notice.body}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : displayedTickets.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DBD0] bg-white p-6 text-sm text-[#5A6872]">
               {activeSection === "queue"
                 ? "No active tickets currently assigned to you."

@@ -11,12 +11,19 @@ import {
   getSlots,
   listAmenities,
   listBookings,
+  updateAmenityVisibility,
 } from "../controllers/bookingController.js";
 
 const router = Router();
 
 router.get("/amenities", authenticate, listAmenities);
 router.post("/amenities", authenticate, authorizeRoles("admin"), createAmenity);
+router.patch(
+  "/amenities/:id/visibility",
+  authenticate,
+  authorizeRoles("admin"),
+  updateAmenityVisibility
+);
 router.get("/slots", authenticate, getSlots);
 router.get("/", authenticate, authorizeRoles("resident", "admin"), listBookings);
 router.post("/", authenticate, authorizeRoles("resident"), createBooking);

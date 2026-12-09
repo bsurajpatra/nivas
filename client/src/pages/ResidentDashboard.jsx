@@ -1,7 +1,7 @@
 /**
  * Resident portal paired with the accessible Sidebar & mobile drawer.
- * Covers amenity bookings, maintenance tickets (with image upload & Fix Verification),
- * 6-digit visitor passes, monthly dues payment, and pinned society notices.
+ * Exposes separate navigation tabs for Amenities, Tickets, Visitor Passes,
+ * Maintenance Dues, and Notices, syncing useDocumentTitle on every section switch.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -23,6 +23,12 @@ import { env } from "../config/env";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service"];
+
+const AUDIENCE_LABELS = {
+  all_residents: "All Residents",
+  residents_and_staff: "Residents & Staff",
+  admins_only: "Admins Only",
+};
 
 export default function ResidentDashboard() {
   const [activeTab, setActiveTab] = useState("bookings");
@@ -57,6 +63,7 @@ export default function ResidentDashboard() {
     (item) => String(item.status).toLowerCase() !== "paid"
   ).length;
 
+  // Separate sidebar items for Amenities, Tickets, Visitor Passes, Dues, and Notices.
   const navItems = [
     { id: "bookings", label: "Amenities", icon: Calendar },
     {
@@ -68,9 +75,15 @@ export default function ResidentDashboard() {
     { id: "visitors", label: "Visitor Passes", icon: ShieldCheck },
     {
       id: "dues",
-      label: "Dues & Notices",
+      label: "Maintenance Dues",
       icon: Receipt,
       badgeCount: unpaidDuesCount,
+    },
+    {
+      id: "notices",
+      label: "Notices",
+      icon: Bell,
+      badgeCount: notices.length,
     },
   ];
 
@@ -99,8 +112,10 @@ export default function ResidentDashboard() {
       if (amenitiesRes.status === "fulfilled") {
         const list = amenitiesRes.value.data?.amenities || [];
         setAmenities(list);
-        if (list.length > 0 && !selectedAmenityId) {
+        if (list.length > 0 && !list.some((a) => a._id === selectedAmenityId)) {
           setSelectedAmenityId(list[0]._id);
+        } else if (list.length === 0) {
+          setSelectedAmenityId("");
         }
       }
       if (bookingsRes.status === "fulfilled") {
@@ -132,7 +147,10 @@ export default function ResidentDashboard() {
 
   // Refresh available vs booked slots whenever the selected amenity or date changes.
   useEffect(() => {
-    if (!selectedAmenityId || !selectedDate) return;
+    if (!selectedAmenityId || !selectedDate) {
+      setBookedSlots([]);
+      return;
+    }
     apiClient
       .get("/bookings/slots", {
         params: { amenityId: selectedAmenityId, date: selectedDate },
@@ -249,6 +267,8 @@ export default function ResidentDashboard() {
     }
   };
 
+  const selectedAmenity = amenities.find((a) => a._id === selectedAmenityId);
+
   return (
     <div className="flex min-h-screen">
       <Sidebar
@@ -264,7 +284,7 @@ export default function ResidentDashboard() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
           title={activeNavItem.label}
-          subtitle="Resident Portal • Book amenities, raise tickets, issue passes & pay dues"
+          subtitle="Resident Portal • Amenities, Maintenance, Gate Passes, Dues & Notices"
           statusLabel={
             unpaidDuesCount > 0 ? `${unpaidDuesCount} Due Pending` : "All Dues Paid"
           }
@@ -295,9 +315,16 @@ export default function ResidentDashboard() {
           {activeTab === "bookings" && (
             <div className="grid gap-6 lg:grid-cols-3">
               <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5 lg:col-span-2">
-                <h2 className="mb-4 text-base font-bold text-[#18222B]">
-                  Book an Amenity Slot
-                </h2>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-[#18222B]">
+                    Book an Amenity Slot
+                  </h2>
+                  {selectedAmenity && (
+                    <span className="text-xs font-medium text-[#5A6872]">
+                      Weekly cap: {selectedAmenity.maxBookingsPerFlatPerWeek} slot(s)
+                    </span>
+                  )}
+                </div>
 
                 <div className="mb-4 grid gap-3 sm:grid-cols-2">
                   <div>
@@ -313,7 +340,7 @@ export default function ResidentDashboard() {
                       className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
                     >
                       {amenities.length === 0 ? (
-                        <option value="">No amenities configured yet</option>
+                        <option value="">No active resident amenities available</option>
                       ) : (
                         amenities.map((amenity) => (
                           <option key={amenity._id} value={amenity._id}>
@@ -569,84 +596,110 @@ export default function ResidentDashboard() {
           )}
 
           {activeTab === "dues" && (
-            <div className="grid gap-6 lg:grid-cols-2">
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-                <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-                  <Receipt className="h-4 w-4 text-[#D96B43]" />
-                  Monthly Maintenance Dues
-                </h2>
-                {dues.length === 0 ? (
-                  <p className="text-sm text-[#5A6872]">
-                    No maintenance dues recorded.
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {dues.map((due) => (
-                      <div
-                        key={due._id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3.5"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-[#18222B]">
-                            {due.billingMonth}
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+                <Receipt className="h-4 w-4 text-[#D96B43]" />
+                Monthly Maintenance Dues
+              </h2>
+              {dues.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  No maintenance dues recorded.
+                </p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {dues.map((due) => (
+                    <div
+                      key={due._id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-[#18222B]">
+                          {due.billingMonth}
+                        </p>
+                        <p className="text-xs text-[#5A6872]">
+                          Amount: ₹{due.amount}
+                        </p>
+                        {due.transactionRef && (
+                          <p className="mt-0.5 font-mono text-[11px] text-[#5A6872]">
+                            Ref: {due.transactionRef}
                           </p>
-                          <p className="text-xs text-[#5A6872]">
-                            Amount: ₹{due.amount}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <StatusBadge status={due.status} />
-                          {String(due.status).toLowerCase() !== "paid" && (
-                            <button
-                              type="button"
-                              onClick={() => handlePayDue(due._id)}
-                              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
-                              style={{ backgroundColor: "var(--brand-primary)" }}
-                            >
-                              Pay Now
-                            </button>
-                          )}
-                        </div>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={due.status} />
+                        {String(due.status).toLowerCase() !== "paid" && (
+                          <button
+                            type="button"
+                            onClick={() => handlePayDue(due._id)}
+                            className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
+                            style={{ backgroundColor: "var(--brand-primary)" }}
+                          >
+                            Pay Now
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-                <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+          {activeTab === "notices" && (
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
                   <Bell className="h-4 w-4 text-[#D96B43]" />
                   Society Notices
                 </h2>
-                {notices.length === 0 ? (
-                  <p className="text-sm text-[#5A6872]">No notices posted yet.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {notices.map((notice) => (
-                      <article
-                        key={notice._id}
-                        className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#18222B]">
-                            {notice.pinned && (
-                              <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
-                            )}
-                            {notice.title}
-                          </h3>
+                <span className="text-xs font-medium text-[#5A6872]">
+                  Showing published announcements for your flat
+                </span>
+              </div>
+
+              {notices.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  No published notices available right now.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {notices.map((notice) => (
+                    <article
+                      key={notice._id}
+                      className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18222B]">
+                          {notice.pinned && (
+                            <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
+                          )}
+                          {notice.title}
+                        </h3>
+                        <div className="flex items-center gap-2">
+                          {notice.audienceVisibility && (
+                            <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1E3A4C]">
+                              {AUDIENCE_LABELS[notice.audienceVisibility] ||
+                                notice.audienceVisibility}
+                            </span>
+                          )}
                           {notice.category && (
                             <StatusBadge status={notice.category} />
                           )}
                         </div>
-                        <p className="mt-1.5 text-sm text-[#5A6872]">
-                          {notice.body}
+                      </div>
+                      <p className="mt-2 text-sm text-[#5A6872]">
+                        {notice.body}
+                      </p>
+                      {notice.createdAt && (
+                        <p className="mt-2 text-[11px] text-[#5A6872]">
+                          Posted {new Date(notice.createdAt).toLocaleString()}
                         </p>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
         </main>
       </div>

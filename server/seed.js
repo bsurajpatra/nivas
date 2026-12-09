@@ -38,6 +38,8 @@ const AMENITIES_SEED = [
     closeHour: 22,
     slotDurationMins: 60,
     maxBookingsPerFlatPerWeek: 3,
+    audienceVisibility: "all_residents",
+    listingVisibility: "active",
   },
   {
     name: "Clubhouse Hall",
@@ -46,6 +48,8 @@ const AMENITIES_SEED = [
     closeHour: 22,
     slotDurationMins: 120,
     maxBookingsPerFlatPerWeek: 1,
+    audienceVisibility: "all_residents",
+    listingVisibility: "active",
   },
   {
     name: "Swimming Pool",
@@ -54,6 +58,8 @@ const AMENITIES_SEED = [
     closeHour: 20,
     slotDurationMins: 60,
     maxBookingsPerFlatPerWeek: 4,
+    audienceVisibility: "all_residents",
+    listingVisibility: "active",
   },
 ];
 
@@ -142,13 +148,28 @@ async function seedDatabase() {
   const adminUser = userMap.get("admin@nivas.app");
   const techUser = userMap.get("tech@nivas.app");
 
-  // 3. Seed Amenities
+  // 3. Seed Amenities (and backfill split visibility fields on legacy records if missing)
   const amenityMap = new Map();
   for (const amenityData of AMENITIES_SEED) {
     const amenityDoc = await upsertOnce(
       Amenity,
       { name: amenityData.name },
       amenityData
+    );
+    await Amenity.updateOne(
+      {
+        _id: amenityDoc._id,
+        $or: [
+          { audienceVisibility: { $exists: false } },
+          { listingVisibility: { $exists: false } },
+        ],
+      },
+      {
+        $set: {
+          audienceVisibility: amenityData.audienceVisibility,
+          listingVisibility: amenityData.listingVisibility,
+        },
+      }
     );
     amenityMap.set(amenityData.name, amenityDoc);
   }
@@ -361,13 +382,15 @@ async function seedDatabase() {
     );
   }
 
-  // 8. Seed Society Notices (including one pinned notice)
+  // 8. Seed Society Notices (including one pinned notice and split visibility fields)
   const noticesSeed = [
     {
       title: "Overhead Water Tank Cleaning Schedule",
       body: "Water supply will remain paused in Tower A & B on Sunday between 10:00 AM and 1:00 PM for quarterly tank sanitization.",
       category: "Maintenance",
       pinned: true,
+      audienceVisibility: "residents_and_staff",
+      listingVisibility: "published",
       createdBy: adminUser._id,
     },
     {
@@ -375,12 +398,29 @@ async function seedDatabase() {
       body: "Join neighbors at the Clubhouse Hall this Saturday at 6:30 PM for tea and acoustic music.",
       category: "General",
       pinned: false,
+      audienceVisibility: "all_residents",
+      listingVisibility: "published",
       createdBy: adminUser._id,
     },
   ];
 
   for (const noticeData of noticesSeed) {
-    await upsertOnce(Notice, { title: noticeData.title }, noticeData);
+    const noticeDoc = await upsertOnce(Notice, { title: noticeData.title }, noticeData);
+    await Notice.updateOne(
+      {
+        _id: noticeDoc._id,
+        $or: [
+          { audienceVisibility: { $exists: false } },
+          { listingVisibility: { $exists: false } },
+        ],
+      },
+      {
+        $set: {
+          audienceVisibility: noticeData.audienceVisibility,
+          listingVisibility: noticeData.listingVisibility,
+        },
+      }
+    );
   }
 
   // 9. Print seeded counts & demo credentials summary

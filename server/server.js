@@ -18,6 +18,7 @@ import bookingRoutes from "./modules/bookings/routes/bookings.routes.js";
 import {
   createAmenity,
   listAmenities,
+  updateAmenityVisibility,
 } from "./modules/bookings/controllers/bookingController.js";
 import ticketRoutes from "./modules/tickets/routes/tickets.routes.js";
 import visitorRoutes from "./modules/visitors/routes/visitors.routes.js";
@@ -47,6 +48,12 @@ app.use("/api/bookings", bookingRoutes);
 // Top-level /api/amenities convenience aliases backed by the bookings controller.
 app.get("/api/amenities", authenticate, listAmenities);
 app.post("/api/amenities", authenticate, authorizeRoles("admin"), createAmenity);
+app.patch(
+  "/api/amenities/:id/visibility",
+  authenticate,
+  authorizeRoles("admin"),
+  updateAmenityVisibility
+);
 
 app.use("/api/tickets", ticketRoutes);
 app.use("/api/visitors", visitorRoutes);
