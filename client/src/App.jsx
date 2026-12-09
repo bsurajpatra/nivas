@@ -1,0 +1,86 @@
+/**
+ * Root router wiring authentication and role-protected dashboards for
+ * resident, admin, tech, and guard accounts.
+ */
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import Login from "./pages/Login";
+import ResidentDashboard from "./pages/ResidentDashboard";
+import AdminDashboard from "./pages/AdminDashboard";
+import TechnicianDashboard from "./pages/TechnicianDashboard";
+import GuardGate from "./pages/GuardGate";
+
+const ROLE_HOME_ROUTE = {
+  resident: "/resident",
+  admin: "/admin",
+  tech: "/technician",
+  guard: "/guard",
+};
+
+function ProtectedRoute({ allowedRoles, children }) {
+  const { isAuthenticated, user } = useAuth();
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (allowedRoles && !allowedRoles.includes(user?.role)) {
+    const fallbackRoute = ROLE_HOME_ROUTE[user?.role] || "/login";
+    return <Navigate to={fallbackRoute} replace />;
+  }
+
+  return children;
+}
+
+function HomeRedirect() {
+  const { isAuthenticated, user } = useAuth();
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  return <Navigate to={ROLE_HOME_ROUTE[user?.role] || "/login"} replace />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route
+            path="/resident"
+            element={
+              <ProtectedRoute allowedRoles={["resident"]}>
+                <ResidentDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute allowedRoles={["admin"]}>
+                <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/technician"
+            element={
+              <ProtectedRoute allowedRoles={["tech"]}>
+                <TechnicianDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/guard"
+            element={
+              <ProtectedRoute allowedRoles={["guard"]}>
+                <GuardGate />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="*" element={<HomeRedirect />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
