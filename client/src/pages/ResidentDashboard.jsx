@@ -7,13 +7,13 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Calendar,
-  Pin,
   Plus,
   Receipt,
   ShieldCheck,
   Wrench,
 } from "lucide-react";
 import Navbar from "../components/Navbar";
+import NoticeFeed from "../components/NoticeFeed";
 import Sidebar from "../components/Sidebar";
 import SlotGrid, { DEFAULT_TIME_SLOTS } from "../components/SlotGrid";
 import StatusBadge from "../components/StatusBadge";
@@ -23,12 +23,6 @@ import { env } from "../config/env";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service"];
-
-const AUDIENCE_LABELS = {
-  all_residents: "All Residents",
-  residents_and_staff: "Residents & Staff",
-  admins_only: "Admins Only",
-};
 
 export default function ResidentDashboard() {
   const [activeTab, setActiveTab] = useState("bookings");
@@ -646,60 +640,10 @@ export default function ResidentDashboard() {
           )}
 
           {activeTab === "notices" && (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
-                  <Bell className="h-4 w-4 text-[#D96B43]" />
-                  Society Notices
-                </h2>
-                <span className="text-xs font-medium text-[#5A6872]">
-                  Showing published announcements for your flat
-                </span>
-              </div>
-
-              {notices.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  No published notices available right now.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {notices.map((notice) => (
-                    <article
-                      key={notice._id}
-                      className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18222B]">
-                          {notice.pinned && (
-                            <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
-                          )}
-                          {notice.title}
-                        </h3>
-                        <div className="flex items-center gap-2">
-                          {notice.audienceVisibility && (
-                            <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1E3A4C]">
-                              {AUDIENCE_LABELS[notice.audienceVisibility] ||
-                                notice.audienceVisibility}
-                            </span>
-                          )}
-                          {notice.category && (
-                            <StatusBadge status={notice.category} />
-                          )}
-                        </div>
-                      </div>
-                      <p className="mt-2 text-sm text-[#5A6872]">
-                        {notice.body}
-                      </p>
-                      {notice.createdAt && (
-                        <p className="mt-2 text-[11px] text-[#5A6872]">
-                          Posted {new Date(notice.createdAt).toLocaleString()}
-                        </p>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
+            <NoticeFeed
+              notices={notices}
+              subtitle="Society-wide and resident-targeted published notices"
+            />
           )}
         </main>
       </div>

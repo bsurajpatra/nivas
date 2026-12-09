@@ -382,14 +382,14 @@ async function seedDatabase() {
     );
   }
 
-  // 8. Seed Society Notices (including one pinned notice and split visibility fields)
+  // 8. Seed Society Notices (society-wide defaults + split visibility fields)
   const noticesSeed = [
     {
       title: "Overhead Water Tank Cleaning Schedule",
       body: "Water supply will remain paused in Tower A & B on Sunday between 10:00 AM and 1:00 PM for quarterly tank sanitization.",
       category: "Maintenance",
       pinned: true,
-      audienceVisibility: "residents_and_staff",
+      audienceVisibility: "all_society",
       listingVisibility: "published",
       createdBy: adminUser._id,
     },
@@ -398,7 +398,7 @@ async function seedDatabase() {
       body: "Join neighbors at the Clubhouse Hall this Saturday at 6:30 PM for tea and acoustic music.",
       category: "General",
       pinned: false,
-      audienceVisibility: "all_residents",
+      audienceVisibility: "all_society",
       listingVisibility: "published",
       createdBy: adminUser._id,
     },

@@ -1,7 +1,9 @@
 /**
  * Mongoose model for society-wide announcements and pinned alerts.
  * Kept strictly separate from amenities and splits visibility into two independent
- * options: audienceVisibility (target audience) and listingVisibility (publication state).
+ * options:
+ *   1) audienceVisibility: target role scope (defaults to "all_society" across all roles)
+ *   2) listingVisibility: publication lifecycle ("published" | "draft" | "hidden")
  */
 import mongoose from "mongoose";
 
@@ -12,6 +14,7 @@ export const NOTICE_CATEGORIES = Object.freeze([
 ]);
 
 export const NOTICE_AUDIENCE_VISIBILITIES = Object.freeze([
+  "all_society",
   "all_residents",
   "residents_and_staff",
   "admins_only",
@@ -44,11 +47,11 @@ const noticeSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
-    // Audience / scope visibility: determines which roles can read the notice when published.
+    // Audience / scope visibility: defaults to society-wide across resident, admin, technician, and guard.
     audienceVisibility: {
       type: String,
       enum: NOTICE_AUDIENCE_VISIBILITIES,
-      default: "all_residents",
+      default: "all_society",
     },
     // Listing / publication visibility: controls draft, published, or hidden feed status.
     listingVisibility: {

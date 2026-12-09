@@ -4,8 +4,9 @@
  * keeping each section independent and synchronized with useDocumentTitle.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Bell, CheckCircle2, Pin, Play, Upload, Wrench } from "lucide-react";
+import { Bell, CheckCircle2, Play, Upload, Wrench } from "lucide-react";
 import Navbar from "../components/Navbar";
+import NoticeFeed from "../components/NoticeFeed";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
@@ -170,39 +171,10 @@ export default function TechnicianDashboard() {
           )}
 
           {activeSection === "notices" ? (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-                <Bell className="h-4 w-4 text-[#D96B43]" />
-                Staff & Community Notices
-              </h2>
-              {notices.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  No staff-visible notices published right now.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {notices.map((notice) => (
-                    <article
-                      key={notice._id}
-                      className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18222B]">
-                          {notice.pinned && (
-                            <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
-                          )}
-                          {notice.title}
-                        </h3>
-                        <StatusBadge status={notice.category} />
-                      </div>
-                      <p className="mt-2 text-sm text-[#5A6872]">
-                        {notice.body}
-                      </p>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
+            <NoticeFeed
+              notices={notices}
+              subtitle="Society-wide and staff-targeted published notices"
+            />
           ) : displayedTickets.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DBD0] bg-white p-6 text-sm text-[#5A6872]">
               {activeSection === "queue"

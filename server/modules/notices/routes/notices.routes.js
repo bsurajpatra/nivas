@@ -1,5 +1,6 @@
 /**
  * Express router for society announcements and pinned notices (/api/notices/*).
+ * GET / is open to all authenticated roles; mutations require admin authorization.
  */
 import { Router } from "express";
 import authenticate from "../../../middleware/auth.js";
@@ -8,13 +9,20 @@ import {
   createNotice,
   deleteNotice,
   listNotices,
+  updateNotice,
   updateNoticeVisibility,
 } from "../controllers/noticeController.js";
 
 const router = Router();
 
-router.get("/", authenticate, listNotices);
+router.get(
+  "/",
+  authenticate,
+  authorizeRoles("resident", "admin", "technician", "guard"),
+  listNotices
+);
 router.post("/", authenticate, authorizeRoles("admin"), createNotice);
+router.patch("/:id", authenticate, authorizeRoles("admin"), updateNotice);
 router.patch(
   "/:id/visibility",
   authenticate,

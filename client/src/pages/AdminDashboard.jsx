@@ -31,6 +31,7 @@ const AMENITY_LISTING_OPTIONS = [
 ];
 
 const NOTICE_AUDIENCE_OPTIONS = [
+  { value: "all_society", label: "All Society (All Roles)" },
   { value: "all_residents", label: "All Residents" },
   { value: "residents_and_staff", label: "Residents & Staff" },
   { value: "admins_only", label: "Admins Only" },
@@ -76,7 +77,7 @@ export default function AdminDashboard() {
   const [noticeCategory, setNoticeCategory] = useState("General");
   const [noticePinned, setNoticePinned] = useState(false);
   const [noticeAudienceVisibility, setNoticeAudienceVisibility] =
-    useState("all_residents");
+    useState("all_society");
   const [noticeListingVisibility, setNoticeListingVisibility] =
     useState("published");
 
@@ -233,7 +234,7 @@ export default function AdminDashboard() {
       setNoticeTitle("");
       setNoticeBody("");
       setNoticePinned(false);
-      setNoticeAudienceVisibility("all_residents");
+      setNoticeAudienceVisibility("all_society");
       setNoticeListingVisibility("published");
       setFeedback({
         type: "success",
@@ -248,10 +249,10 @@ export default function AdminDashboard() {
     }
   };
 
-  // Updates a notice's audienceVisibility, listingVisibility, or pinned state independently.
+  // Updates a notice's audienceVisibility, listingVisibility, or pinned state independently via PATCH /api/notices/:id.
   const handleNoticeVisibilityChange = async (noticeId, patch) => {
     try {
-      await apiClient.patch(`/notices/${noticeId}/visibility`, patch);
+      await apiClient.patch(`/notices/${noticeId}`, patch);
       setFeedback({
         type: "success",
         message: "Notice visibility updated.",

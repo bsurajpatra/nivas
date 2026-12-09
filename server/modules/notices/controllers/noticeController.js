@@ -1,7 +1,7 @@
 /**
- * Society notices controller handling pinned-first feed retrieval, role-aware filtering
- * across split visibility options (audienceVisibility + listingVisibility),
- * independent visibility updates, admin publishing, and deletion.
+ * Society notices controller handling pinned-first feed retrieval across all
+ * authenticated roles (resident, admin, technician, guard), split visibility controls
+ * (audienceVisibility + listingVisibility), admin creation/updates, and deletion.
  */
 import Notice, {
   NOTICE_AUDIENCE_VISIBILITIES,
@@ -28,11 +28,25 @@ function validateNoticeVisibilityFields({ audienceVisibility, listingVisibility 
 }
 
 /**
+ * Maps each non-admin role to the published audienceVisibility scopes it may read.
+ */
+function getAllowedAudiencesForRole(role) {
+  if (role === "resident") {
+    return ["all_society", "all_residents", "residents_and_staff"];
+  }
+  if (role === "technician" || role === "guard") {
+    return ["all_society", "residents_and_staff"];
+  }
+  return ["all_society"];
+}
+
+/**
  * GET /api/notices
+ * Accessible to all authenticated roles (resident, admin, technician, guard).
  * - Admins see all notices (optionally filtered by audienceVisibility / listingVisibility).
- * - Residents see published notices targeted to "all_residents" or "residents_and_staff".
- * - Technicians & guards see published notices targeted to "residents_and_staff".
- * Results are always sorted pinned first, then newest first.
+ * - Non-admins see published notices matching their role's allowed audience scopes
+ *   (defaulting legacy records without visibility fields to society-wide + published).
+ * Always sorted pinned first, then newest first.
  */
 export async function listNotices(req, res, next) {
   try {
@@ -50,21 +64,7 @@ export async function listNotices(req, res, next) {
       if (audienceVisibility) filter.audienceVisibility = audienceVisibility;
       if (listingVisibility) filter.listingVisibility = listingVisibility;
     } else {
-      // Treat legacy records missing visibility fields as default "all_residents" + "published".
-      const allowedAudiences =
-        req.user.role === "resident"
-          ? ["all_residents", "residents_and_staff"]
-          : ["residents_and_staff"];
-
-      const audienceClause =
-        req.user.role === "resident"
-          ? {
-              $or: [
-                { audienceVisibility: { $in: allowedAudiences } },
-                { audienceVisibility: { $exists: false } },
-              ],
-            }
-          : { audienceVisibility: { $in: allowedAudiences } };
+      const allowedAudiences = getAllowedAudiencesForRole(req.user.role);
 
       filter.$and = [
         {
@@ -73,7 +73,12 @@ export async function listNotices(req, res, next) {
             { listingVisibility: { $exists: false } },
           ],
         },
-        audienceClause,
+        {
+          $or: [
+            { audienceVisibility: { $in: allowedAudiences } },
+            { audienceVisibility: { $exists: false } },
+          ],
+        },
       ];
     }
 
@@ -89,7 +94,8 @@ export async function listNotices(req, res, next) {
 
 /**
  * POST /api/notices (admin only)
- * Creates a notice with independent audienceVisibility and listingVisibility settings.
+ * Defaults audienceVisibility to "all_society" and listingVisibility to "published"
+ * unless explicitly specified in the request body.
  */
 export async function createNotice(req, res, next) {
   try {
@@ -122,8 +128,8 @@ export async function createNotice(req, res, next) {
       body: String(body).trim(),
       category: category || undefined,
       pinned: Boolean(pinned),
-      audienceVisibility: audienceVisibility || undefined,
-      listingVisibility: listingVisibility || undefined,
+      audienceVisibility: audienceVisibility || "all_society",
+      listingVisibility: listingVisibility || "published",
       createdBy: req.user.id,
     });
 
@@ -134,22 +140,31 @@ export async function createNotice(req, res, next) {
 }
 
 /**
- * PATCH /api/notices/:id/visibility (admin only)
- * Updates audienceVisibility, listingVisibility, and/or pinned state independently.
+ * PATCH /api/notices/:id (admin only)
+ * Updates notice content, category, pinned flag, and/or either visibility field independently.
  */
-export async function updateNoticeVisibility(req, res, next) {
+export async function updateNotice(req, res, next) {
   try {
-    const { audienceVisibility, listingVisibility, pinned } = req.body;
+    const {
+      title,
+      body,
+      category,
+      pinned,
+      audienceVisibility,
+      listingVisibility,
+    } = req.body;
 
     if (
+      title === undefined &&
+      body === undefined &&
+      category === undefined &&
+      pinned === undefined &&
       audienceVisibility === undefined &&
-      listingVisibility === undefined &&
-      pinned === undefined
+      listingVisibility === undefined
     ) {
       return res.status(400).json({
         success: false,
-        message:
-          "Provide audienceVisibility, listingVisibility, or pinned to update.",
+        message: "Provide at least one notice field to update.",
       });
     }
 
@@ -169,14 +184,15 @@ export async function updateNoticeVisibility(req, res, next) {
       });
     }
 
+    if (title !== undefined) notice.title = String(title).trim();
+    if (body !== undefined) notice.body = String(body).trim();
+    if (category !== undefined) notice.category = category;
+    if (pinned !== undefined) notice.pinned = Boolean(pinned);
     if (audienceVisibility !== undefined) {
       notice.audienceVisibility = audienceVisibility;
     }
     if (listingVisibility !== undefined) {
       notice.listingVisibility = listingVisibility;
-    }
-    if (pinned !== undefined) {
-      notice.pinned = Boolean(pinned);
     }
 
     await notice.save();
@@ -184,6 +200,14 @@ export async function updateNoticeVisibility(req, res, next) {
   } catch (err) {
     return next(err);
   }
+}
+
+/**
+ * PATCH /api/notices/:id/visibility (admin only)
+ * Convenience endpoint focused strictly on updating visibility/pinning options.
+ */
+export async function updateNoticeVisibility(req, res, next) {
+  return updateNotice(req, res, next);
 }
 
 /**
