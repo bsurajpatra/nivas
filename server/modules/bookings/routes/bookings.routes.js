@@ -1,0 +1,25 @@
+/**
+ * Express router for community amenities and slot booking endpoints (/api/bookings/*).
+ */
+import { Router } from "express";
+import authenticate from "../../../middleware/auth.js";
+import authorizeRoles from "../../../middleware/rbac.js";
+import {
+  cancelBooking,
+  createAmenity,
+  createBooking,
+  getSlots,
+  listAmenities,
+  listBookings,
+} from "../controllers/bookingController.js";
+
+const router = Router();
+
+router.get("/amenities", authenticate, listAmenities);
+router.post("/amenities", authenticate, authorizeRoles("admin"), createAmenity);
+router.get("/slots", authenticate, getSlots);
+router.get("/", authenticate, authorizeRoles("resident", "admin"), listBookings);
+router.post("/", authenticate, authorizeRoles("resident"), createBooking);
+router.patch("/:id/cancel", authenticate, authorizeRoles("resident", "admin"), cancelBooking);
+
+export default router;
