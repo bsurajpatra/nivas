@@ -1,15 +1,33 @@
 /**
- * Auth controller handling user registration, JWT login, current profile lookup,
- * profile updates (name/phone), password changes, and admin technician listing.
- * Signs tokens strictly with env.jwtSecret.
+ * Auth controller handling registration, JWT login, current profile lookup,
+ * profile/avatar updates, password changes, and Nodemailer-backed forgot/reset password.
+ * Signs tokens and reads reset expiry strictly from config/env.js (zero fallbacks).
  */
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { env } from "../../../config/env.js";
 import Flat from "../models/Flat.js";
 import User, { USER_ROLES } from "../models/User.js";
+import { sendPasswordResetEmail } from "../services/mailService.js";
 
 const BCRYPT_SALT_ROUNDS = 10;
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const uploadsDir = path.resolve(currentDir, "../../../uploads");
+
+async function removeUploadedFileIfLocal(fileUrl) {
+  if (!fileUrl || !fileUrl.startsWith("/uploads/")) return;
+  const safeName = path.basename(fileUrl);
+  const fullPath = path.join(uploadsDir, safeName);
+  try {
+    await fs.unlink(fullPath);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+}
 
 function signAuthToken(user) {
   return jwt.sign(
@@ -29,9 +47,17 @@ function sanitizeUser(userDoc) {
     name: userDoc.name,
     email: userDoc.email,
     phone: userDoc.phone || "",
+    avatarUrl: userDoc.avatarUrl || "",
     role: userDoc.role,
     flatId: userDoc.flatId || null,
   };
+}
+
+function hashResetToken(rawToken) {
+  return crypto
+    .createHash("sha256")
+    .update(String(rawToken).trim())
+    .digest("hex");
 }
 
 /**
@@ -161,6 +187,98 @@ export async function login(req, res, next) {
 }
 
 /**
+ * POST /api/auth/forgot-password
+ * Generates a random 32-byte hex reset token, saves its SHA-256 hash + expiry on the user,
+ * emails the reset link via Nodemailer, and returns a uniform 200 response to avoid user enumeration.
+ */
+export async function forgotPassword(req, res, next) {
+  try {
+    const rawEmail = req.body?.email;
+    if (!rawEmail || typeof rawEmail !== "string" || !rawEmail.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Email address is required.",
+      });
+    }
+
+    const normalizedEmail = rawEmail.trim().toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail });
+
+    if (user) {
+      const rawToken = crypto.randomBytes(32).toString("hex");
+      user.resetPasswordTokenHash = hashResetToken(rawToken);
+      user.resetPasswordExpiresAt = new Date(
+        Date.now() + env.resetTokenExpiryMins * 60 * 1000
+      );
+      await user.save();
+
+      await sendPasswordResetEmail({
+        to: user.email,
+        name: user.name,
+        rawToken,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message:
+        "If an account with that email exists, a password reset link has been sent.",
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/auth/reset-password
+ * Validates the raw token's SHA-256 hash and unexpired timestamp, hashes the new password,
+ * and clears resetPasswordTokenHash / resetPasswordExpiresAt so tokens are single-use.
+ */
+export async function resetPassword(req, res, next) {
+  try {
+    const { token, newPassword } = req.body;
+    if (!token || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Reset token and newPassword are required.",
+      });
+    }
+
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 6 characters.",
+      });
+    }
+
+    const tokenHash = hashResetToken(token);
+    const user = await User.findOne({
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: { $gt: new Date() },
+    });
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: "Reset token is invalid or has expired.",
+      });
+    }
+
+    user.passwordHash = await bcrypt.hash(String(newPassword), BCRYPT_SALT_ROUNDS);
+    user.resetPasswordTokenHash = null;
+    user.resetPasswordExpiresAt = null;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Password has been reset successfully. You can now sign in.",
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
  * GET /api/auth/me
  * Returns the authenticated user's profile with populated flat details.
  */
@@ -188,15 +306,15 @@ export async function getMe(req, res, next) {
 
 /**
  * PATCH /api/auth/profile
- * Updates the authenticated user's display name and/or phone number.
+ * Updates the authenticated user's display name, phone number, and optional avatar upload.
  */
 export async function updateProfile(req, res, next) {
   try {
     const { name, phone } = req.body;
-    if (name === undefined && phone === undefined) {
+    if (name === undefined && phone === undefined && !req.file) {
       return res.status(400).json({
         success: false,
-        message: "Provide name and/or phone to update.",
+        message: "Provide name, phone, or an avatar image to update.",
       });
     }
 
@@ -230,7 +348,73 @@ export async function updateProfile(req, res, next) {
       user.phone = trimmedPhone;
     }
 
+    if (req.file) {
+      await removeUploadedFileIfLocal(user.avatarUrl);
+      user.avatarUrl = `/uploads/${req.file.filename}`;
+    }
+
     await user.save();
+    return res.status(200).json({
+      success: true,
+      user: sanitizeUser(user),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PATCH /api/auth/avatar
+ * Dedicated profile photo upload endpoint backed by shared 5 MB image-only Multer config.
+ */
+export async function updateAvatar(req, res, next) {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select an image file (JPEG, PNG, or WebP) to upload.",
+      });
+    }
+
+    const user = await User.findById(req.user.id).populate("flatId");
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    await removeUploadedFileIfLocal(user.avatarUrl);
+    user.avatarUrl = `/uploads/${req.file.filename}`;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      user: sanitizeUser(user),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * DELETE /api/auth/avatar
+ * Removes the authenticated user's uploaded profile photo and restores default avatar state.
+ */
+export async function removeAvatar(req, res, next) {
+  try {
+    const user = await User.findById(req.user.id).populate("flatId");
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    await removeUploadedFileIfLocal(user.avatarUrl);
+    user.avatarUrl = "";
+    await user.save();
+
     return res.status(200).json({
       success: true,
       user: sanitizeUser(user),

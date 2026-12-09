@@ -1,33 +1,56 @@
 /**
  * Strict environment variable loader and startup validator using dotenv.
- * Fails fast on missing or invalid values with zero fallback defaults.
+ * Fails fast on missing or invalid values (including SMTP & reset token expiry)
+ * with zero fallback defaults anywhere in the codebase.
  */
 import dotenv from "dotenv";
 
 // Load environment variables from server/.env regardless of working directory.
 dotenv.config({ path: new URL("../.env", import.meta.url) });
 
-const requiredKeys = ["PORT", "MONGO_URI", "JWT_SECRET", "CLIENT_URL"];
+const requiredKeys = [
+  "PORT",
+  "MONGO_URI",
+  "JWT_SECRET",
+  "CLIENT_URL",
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_USER",
+  "SMTP_PASS",
+  "MAIL_FROM",
+  "RESET_TOKEN_EXPIRY_MINS",
+];
+
 const missingKeys = requiredKeys.filter((key) => {
   const value = process.env[key];
   return typeof value !== "string" || value.trim() === "";
 });
 
-// Fail fast on startup if any required environment variable is missing.
+// Fail fast on startup if any required environment variable is missing or blank.
 if (missingKeys.length > 0) {
   throw new Error(
     `Missing required environment variable(s): ${missingKeys.join(", ")}`
   );
 }
 
-const port = Number.parseInt(process.env.PORT, 10);
-if (!Number.isInteger(port) || port <= 0) {
-  throw new Error(`Invalid PORT value in .env: "${process.env.PORT}"`);
+function parsePositiveInt(key) {
+  const raw = process.env[key].trim();
+  const parsed = Number.parseInt(raw, 10);
+  if (!/^\d+$/.test(raw) || !Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${key} value in .env: "${process.env[key]}"`);
+  }
+  return parsed;
 }
 
 export const env = Object.freeze({
-  port,
+  port: parsePositiveInt("PORT"),
   mongoUri: process.env.MONGO_URI.trim(),
   jwtSecret: process.env.JWT_SECRET.trim(),
-  clientUrl: process.env.CLIENT_URL.trim(),
+  clientUrl: process.env.CLIENT_URL.trim().replace(/\/+$/, ""),
+  smtpHost: process.env.SMTP_HOST.trim(),
+  smtpPort: parsePositiveInt("SMTP_PORT"),
+  smtpUser: process.env.SMTP_USER.trim(),
+  smtpPass: process.env.SMTP_PASS.trim(),
+  mailFrom: process.env.MAIL_FROM.trim(),
+  resetTokenExpiryMins: parsePositiveInt("RESET_TOKEN_EXPIRY_MINS"),
 });

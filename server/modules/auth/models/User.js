@@ -1,6 +1,7 @@
 /**
  * Mongoose model for Nivas user accounts across all four RBAC roles.
- * Links residents to a Flat while staff roles (admin, technician, guard) keep flatId null.
+ * Links residents to a Flat while staff roles keep flatId null, and stores
+ * profile avatarUrl plus SHA-256 hashed password reset tokens with expiry.
  */
 import mongoose from "mongoose";
 
@@ -30,6 +31,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    avatarUrl: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     passwordHash: {
       type: String,
       required: [true, "Password hash is required"],
@@ -42,6 +48,15 @@ const userSchema = new mongoose.Schema(
     flatId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Flat",
+      default: null,
+    },
+    // Store only the SHA-256 digest of the reset token so DB leaks cannot hijack resets.
+    resetPasswordTokenHash: {
+      type: String,
+      default: null,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
       default: null,
     },
   },

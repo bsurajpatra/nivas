@@ -12,6 +12,7 @@ export const VISITOR_TYPES = Object.freeze([
   "Delivery",
   "Cab",
   "Service",
+  "Other",
 ]);
 
 export const VISITOR_PASS_STATUSES = Object.freeze([

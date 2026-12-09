@@ -23,7 +23,7 @@ import apiClient from "../api/client";
 import { env } from "../config/env";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
-const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service"];
+const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service", "Other"];
 
 export default function ResidentDashboard() {
   const [activeTab, setActiveTab] = useState("bookings");
@@ -580,6 +580,26 @@ export default function ResidentDashboard() {
                             {pass.passCode}
                           </span>
                         </div>
+                        {(pass.checkInAt || pass.checkOutAt) && (
+                          <div className="mt-2 space-y-0.5 text-[11px] text-[#5A6872]">
+                            {pass.checkInAt && (
+                              <p>
+                                Check-in:{" "}
+                                <span className="font-medium text-[#18222B]">
+                                  {new Date(pass.checkInAt).toLocaleString()}
+                                </span>
+                              </p>
+                            )}
+                            {pass.checkOutAt && (
+                              <p>
+                                Check-out:{" "}
+                                <span className="font-medium text-[#18222B]">
+                                  {new Date(pass.checkOutAt).toLocaleString()}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

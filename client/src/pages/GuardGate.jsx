@@ -199,6 +199,14 @@ export default function GuardGate() {
                         <p className="mt-1 font-mono text-xs font-bold text-[#D96B43]">
                           Code: {visitor.passCode}
                         </p>
+                        {visitor.checkInAt && (
+                          <p className="mt-1 text-[11px] text-[#5A6872]">
+                            Check-in:{" "}
+                            <span className="font-medium text-[#18222B]">
+                              {new Date(visitor.checkInAt).toLocaleString()}
+                            </span>
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-col items-end gap-2">
@@ -246,6 +254,21 @@ export default function GuardGate() {
                             {pass.passCode}
                           </span>
                         </p>
+                        {(pass.checkInAt || pass.checkOutAt) && (
+                          <p className="mt-1 text-[11px] text-[#5A6872]">
+                            {pass.checkInAt && (
+                              <span>
+                                In: {new Date(pass.checkInAt).toLocaleString()}
+                              </span>
+                            )}
+                            {pass.checkInAt && pass.checkOutAt && " • "}
+                            {pass.checkOutAt && (
+                              <span>
+                                Out: {new Date(pass.checkOutAt).toLocaleString()}
+                              </span>
+                            )}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2">
