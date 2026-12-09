@@ -1,6 +1,6 @@
 /**
  * Root router wiring authentication and role-protected dashboards for
- * resident, admin, tech, and guard accounts.
+ * resident, admin, technician, and guard accounts.
  */
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
@@ -13,7 +13,7 @@ import GuardGate from "./pages/GuardGate";
 const ROLE_HOME_ROUTE = {
   resident: "/resident",
   admin: "/admin",
-  tech: "/technician",
+  technician: "/technician",
   guard: "/guard",
 };
 
@@ -65,7 +65,7 @@ export default function App() {
           <Route
             path="/technician"
             element={
-              <ProtectedRoute allowedRoles={["tech"]}>
+              <ProtectedRoute allowedRoles={["technician"]}>
                 <TechnicianDashboard />
               </ProtectedRoute>
             }

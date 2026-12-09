@@ -8,7 +8,7 @@ import { X, Upload, CheckCircle2, Clock } from "lucide-react";
 import { env } from "../config/env";
 import StatusBadge from "./StatusBadge";
 
-const CATEGORIES = ["Plumbing", "Electrical", "Carpentry", "Housekeeping", "Security", "Other"];
+const CATEGORIES = ["Plumbing", "Electrical", "Carpentry", "Common Area"];
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -87,11 +87,16 @@ export default function TicketModal({
         ? [
             {
               status: ticket.status,
-              note: ticket.resolutionNote || "Current ticket status",
-              at: ticket.updatedAt || ticket.createdAt,
+              note: "Current ticket status",
+              timestamp: ticket.updatedAt || ticket.createdAt,
             },
           ]
         : [];
+
+  const resolvedNote =
+    ticket?.resolutionNote ||
+    timelineEntries.find((entry) => entry.status === "Resolved")?.note ||
+    "";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
@@ -248,10 +253,10 @@ export default function TicketModal({
               </div>
             )}
 
-            {ticket?.resolutionNote && (
+            {resolvedNote && (
               <div className="rounded-xl bg-[#FAF8F4] p-3 text-sm text-[#18222B]">
                 <span className="font-semibold">Technician Note: </span>
-                {ticket.resolutionNote}
+                {resolvedNote}
               </div>
             )}
 
@@ -260,22 +265,25 @@ export default function TicketModal({
                 Status Timeline
               </p>
               <ul className="space-y-2 border-l-2 border-[#E2DBD0] pl-4">
-                {timelineEntries.map((entry, idx) => (
-                  <li key={`${entry.status}-${idx}`} className="text-sm">
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-3.5 w-3.5 text-[#D96B43]" />
-                      <span className="font-semibold text-[#18222B]">{entry.status}</span>
-                      {entry.at && (
-                        <span className="text-xs text-[#5A6872]">
-                          {new Date(entry.at).toLocaleString()}
-                        </span>
+                {timelineEntries.map((entry, idx) => {
+                  const entryDate = entry.timestamp || entry.at;
+                  return (
+                    <li key={`${entry.status}-${idx}`} className="text-sm">
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-3.5 w-3.5 text-[#D96B43]" />
+                        <span className="font-semibold text-[#18222B]">{entry.status}</span>
+                        {entryDate && (
+                          <span className="text-xs text-[#5A6872]">
+                            {new Date(entryDate).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      {entry.note && (
+                        <p className="mt-0.5 text-xs text-[#5A6872]">{entry.note}</p>
                       )}
-                    </div>
-                    {entry.note && (
-                      <p className="mt-0.5 text-xs text-[#5A6872]">{entry.note}</p>
-                    )}
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
 

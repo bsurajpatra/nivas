@@ -1,31 +1,82 @@
 /**
- * Admin management console providing society KPIs, technician ticket assignment,
- * amenity and notice creation, and flat maintenance dues tracking.
+ * Admin management console paired with the accessible Sidebar & mobile drawer.
+ * Covers society KPIs, technician ticket assignment, amenity/notice publishing, and dues management.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Building2, Wrench, Bell, Receipt } from "lucide-react";
+import {
+  Bell,
+  Building2,
+  LayoutDashboard,
+  Pin,
+  Receipt,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import Navbar from "../components/Navbar";
+import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
 import apiClient from "../api/client";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 export default function AdminDashboard() {
+  const [activeSection, setActiveSection] = useState("overview");
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
   const [tickets, setTickets] = useState([]);
   const [technicians, setTechnicians] = useState([]);
   const [amenities, setAmenities] = useState([]);
   const [notices, setNotices] = useState([]);
   const [dues, setDues] = useState([]);
+  const [dueSummary, setDueSummary] = useState({
+    totalPending: 0,
+    totalPaid: 0,
+    totalOverdue: 0,
+  });
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [feedback, setFeedback] = useState({ type: "", message: "" });
 
   const [amenityName, setAmenityName] = useState("");
   const [amenityLocation, setAmenityLocation] = useState("");
+  const [openHour, setOpenHour] = useState(6);
+  const [closeHour, setCloseHour] = useState(22);
+
   const [noticeTitle, setNoticeTitle] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
+  const [noticeCategory, setNoticeCategory] = useState("General");
+  const [noticePinned, setNoticePinned] = useState(false);
+
+  const [billingMonth, setBillingMonth] = useState(() =>
+    new Date().toISOString().slice(0, 7)
+  );
+  const [dueAmount, setDueAmount] = useState("3500");
 
   const openTicketCount = tickets.filter((t) => t.status === "Open").length;
-  useDocumentTitle("Admin Console", openTicketCount);
+  const unpaidDuesCount = dues.filter(
+    (d) => String(d.status).toLowerCase() !== "paid"
+  ).length;
+
+  const navItems = [
+    { id: "overview", label: "Overview & KPIs", icon: LayoutDashboard },
+    {
+      id: "tickets",
+      label: "Ticket Triage",
+      icon: Wrench,
+      badgeCount: openTicketCount,
+    },
+    { id: "management", label: "Amenities & Notices", icon: Building2 },
+    {
+      id: "dues",
+      label: "Society Dues",
+      icon: Receipt,
+      badgeCount: unpaidDuesCount,
+    },
+  ];
+
+  const activeNavItem =
+    navItems.find((item) => item.id === activeSection) || navItems[0];
+  useDocumentTitle(`${activeNavItem.label} — Admin`, openTicketCount);
 
   const loadAdminData = useCallback(async () => {
     const [ticketsRes, techRes, amenitiesRes, noticesRes, duesRes] =
@@ -38,19 +89,22 @@ export default function AdminDashboard() {
       ]);
 
     if (ticketsRes.status === "fulfilled") {
-      setTickets(ticketsRes.value.data?.tickets || ticketsRes.value.data || []);
+      setTickets(ticketsRes.value.data?.tickets || []);
     }
     if (techRes.status === "fulfilled") {
-      setTechnicians(techRes.value.data?.technicians || techRes.value.data || []);
+      setTechnicians(techRes.value.data?.technicians || []);
     }
     if (amenitiesRes.status === "fulfilled") {
-      setAmenities(amenitiesRes.value.data?.amenities || amenitiesRes.value.data || []);
+      setAmenities(amenitiesRes.value.data?.amenities || []);
     }
     if (noticesRes.status === "fulfilled") {
-      setNotices(noticesRes.value.data?.notices || noticesRes.value.data || []);
+      setNotices(noticesRes.value.data?.notices || []);
     }
     if (duesRes.status === "fulfilled") {
-      setDues(duesRes.value.data?.dues || duesRes.value.data || []);
+      setDues(duesRes.value.data?.dues || []);
+      if (duesRes.value.data?.summary) {
+        setDueSummary(duesRes.value.data.summary);
+      }
     }
   }, []);
 
@@ -77,7 +131,9 @@ export default function AdminDashboard() {
     try {
       await apiClient.post("/bookings/amenities", {
         name: amenityName.trim(),
-        location: amenityLocation.trim(),
+        description: amenityLocation.trim(),
+        openHour: Number(openHour),
+        closeHour: Number(closeHour),
       });
       setAmenityName("");
       setAmenityLocation("");
@@ -97,15 +153,54 @@ export default function AdminDashboard() {
       await apiClient.post("/notices", {
         title: noticeTitle.trim(),
         body: noticeBody.trim(),
+        category: noticeCategory,
+        pinned: noticePinned,
       });
       setNoticeTitle("");
       setNoticeBody("");
-      setFeedback({ type: "success", message: "Notice published to residents." });
+      setNoticePinned(false);
+      setFeedback({
+        type: "success",
+        message: "Notice published to residents.",
+      });
       loadAdminData();
     } catch (err) {
       setFeedback({
         type: "error",
         message: err.response?.data?.message || "Failed to publish notice.",
+      });
+    }
+  };
+
+  const handleDeleteNotice = async (noticeId) => {
+    try {
+      await apiClient.delete(`/notices/${noticeId}`);
+      setFeedback({ type: "success", message: "Notice deleted." });
+      loadAdminData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err.response?.data?.message || "Failed to delete notice.",
+      });
+    }
+  };
+
+  const handleGenerateDues = async (event) => {
+    event.preventDefault();
+    try {
+      const { data } = await apiClient.post("/dues/generate", {
+        billingMonth,
+        amount: Number(dueAmount),
+      });
+      setFeedback({
+        type: "success",
+        message: `Generated ${data.createdCount} new due(s) for ${billingMonth}.`,
+      });
+      loadAdminData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err.response?.data?.message || "Failed to generate dues.",
       });
     }
   };
@@ -123,207 +218,343 @@ export default function AdminDashboard() {
     }
   };
 
-  const unpaidDuesCount = dues.filter(
-    (d) => String(d.status).toLowerCase() !== "paid"
-  ).length;
+  const showAll = activeSection === "overview";
 
   return (
-    <div className="min-h-screen">
-      <Navbar />
+    <div className="flex min-h-screen">
+      <Sidebar
+        navItems={navItems}
+        activeItem={activeSection}
+        onSelectItem={setActiveSection}
+        isMobileOpen={isMobileMenuOpen}
+        onCloseMobile={() => setIsMobileMenuOpen(false)}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
+      />
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        <div>
-          <h1 className="text-2xl font-bold text-[#18222B]">Admin Console</h1>
-          <p className="text-sm text-[#5A6872]">
-            Monitor society operations, assign technicians, publish notices, and manage dues.
-          </p>
-        </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Navbar
+          title={activeNavItem.label}
+          subtitle="Admin Console • Monitor operations, assign technicians, publish notices & dues"
+          statusLabel={`${openTicketCount} Open Tickets`}
+          isMobileMenuOpen={isMobileMenuOpen}
+          onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+        />
 
-        {feedback.message && (
-          <div
-            className="rounded-xl px-4 py-3 text-sm font-medium"
-            style={{
-              backgroundColor:
-                feedback.type === "error"
-                  ? "var(--status-danger-bg)"
-                  : "var(--status-success-bg)",
-              color:
-                feedback.type === "error"
-                  ? "var(--status-danger-fg)"
-                  : "var(--status-success-fg)",
-            }}
-          >
-            {feedback.message}
-          </div>
-        )}
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+          {feedback.message && (
+            <div
+              role="status"
+              className="rounded-xl px-4 py-3 text-sm font-medium"
+              style={{
+                backgroundColor:
+                  feedback.type === "error"
+                    ? "var(--status-danger-bg)"
+                    : "var(--status-success-bg)",
+                color:
+                  feedback.type === "error"
+                    ? "var(--status-danger-fg)"
+                    : "var(--status-success-fg)",
+              }}
+            >
+              {feedback.message}
+            </div>
+          )}
 
-        {/* KPI summary row */}
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KpiCard icon={Wrench} label="Open Tickets" value={openTicketCount} />
-          <KpiCard icon={Wrench} label="Total Tickets" value={tickets.length} />
-          <KpiCard icon={Building2} label="Amenities" value={amenities.length} />
-          <KpiCard icon={Receipt} label="Pending Dues" value={unpaidDuesCount} />
-        </section>
+          {showAll && (
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <KpiCard icon={Wrench} label="Open Tickets" value={openTicketCount} />
+              <KpiCard icon={Wrench} label="Total Tickets" value={tickets.length} />
+              <KpiCard icon={Building2} label="Amenities" value={amenities.length} />
+              <KpiCard icon={Receipt} label="Pending Dues" value={unpaidDuesCount} />
+            </section>
+          )}
 
-        {/* Ticket assignment queue */}
-        <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-          <h2 className="mb-4 text-base font-bold text-[#18222B]">
-            Maintenance Ticket Assignment
-          </h2>
-          {tickets.length === 0 ? (
-            <p className="text-sm text-[#5A6872]">No tickets available.</p>
-          ) : (
-            <div className="space-y-3">
-              {tickets.map((ticket) => (
-                <div
-                  key={ticket._id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-[#18222B]">{ticket.title}</span>
-                      <StatusBadge status={ticket.status} />
-                    </div>
-                    <p className="mt-1 text-xs text-[#5A6872]">
-                      {ticket.category} • Flat {ticket.flatId?.flatNumber || ticket.flatNumber || "—"}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTicket(ticket)}
-                      className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E3A4C]"
+          {(showAll || activeSection === "tickets") && (
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <h2 className="mb-4 text-base font-bold text-[#18222B]">
+                Maintenance Ticket Assignment
+              </h2>
+              {tickets.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">No tickets available.</p>
+              ) : (
+                <div className="space-y-3">
+                  {tickets.map((ticket) => (
+                    <div
+                      key={ticket._id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
                     >
-                      Inspect
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[#18222B]">
+                            {ticket.title}
+                          </span>
+                          <StatusBadge status={ticket.status} />
+                        </div>
+                        <p className="mt-1 text-xs text-[#5A6872]">
+                          {ticket.category} • Flat{" "}
+                          {ticket.flatId?.flatNumber || "—"}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTicket(ticket)}
+                          className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E3A4C]"
+                        >
+                          Inspect
+                        </button>
+                        {["Open", "Assigned"].includes(ticket.status) && (
+                          <select
+                            value={ticket.assignedTo?._id || ""}
+                            onChange={(e) =>
+                              handleAssignTechnician(ticket._id, e.target.value)
+                            }
+                            className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-medium"
+                          >
+                            <option value="" disabled>
+                              Assign technician...
+                            </option>
+                            {technicians.map((tech) => (
+                              <option key={tech._id} value={tech._id}>
+                                {tech.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {(showAll || activeSection === "management") && (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+                  <Building2 className="h-4 w-4 text-[#D96B43]" />
+                  Add Amenity ({amenities.length})
+                </h2>
+                <form onSubmit={handleCreateAmenity} className="space-y-3">
+                  <input
+                    type="text"
+                    value={amenityName}
+                    onChange={(e) => setAmenityName(e.target.value)}
+                    placeholder="Amenity name (e.g., Tennis Court)"
+                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={amenityLocation}
+                    onChange={(e) => setAmenityLocation(e.target.value)}
+                    placeholder="Description / location"
+                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
+                        Open Hour (0-23)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={23}
+                        value={openHour}
+                        onChange={(e) => setOpenHour(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
+                        Close Hour (1-24)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        value={closeHour}
+                        onChange={(e) => setCloseHour(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    className="rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                    style={{ backgroundColor: "var(--brand-primary)" }}
+                  >
+                    Create Amenity
+                  </button>
+                </form>
+              </section>
+
+              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+                  <Bell className="h-4 w-4 text-[#D96B43]" />
+                  Publish Society Notice ({notices.length})
+                </h2>
+                <form onSubmit={handleCreateNotice} className="space-y-3">
+                  <input
+                    type="text"
+                    value={noticeTitle}
+                    onChange={(e) => setNoticeTitle(e.target.value)}
+                    placeholder="Notice title"
+                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
+                    required
+                  />
+                  <textarea
+                    rows={2}
+                    value={noticeBody}
+                    onChange={(e) => setNoticeBody(e.target.value)}
+                    placeholder="Announcement details..."
+                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
+                    required
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <select
+                      value={noticeCategory}
+                      onChange={(e) => setNoticeCategory(e.target.value)}
+                      className="rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-xs font-medium"
+                    >
+                      <option value="General">General</option>
+                      <option value="Maintenance">Maintenance</option>
+                      <option value="Emergency">Emergency</option>
+                    </select>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#18222B]">
+                      <input
+                        type="checkbox"
+                        checked={noticePinned}
+                        onChange={(e) => setNoticePinned(e.target.checked)}
+                      />
+                      Pin notice
+                    </label>
+                    <button
+                      type="submit"
+                      className="rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                      style={{ backgroundColor: "var(--brand-secondary)" }}
+                    >
+                      Publish Notice
                     </button>
-                    {ticket.status === "Open" && (
-                      <select
-                        defaultValue=""
-                        onChange={(e) => handleAssignTechnician(ticket._id, e.target.value)}
-                        className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-medium"
-                      >
-                        <option value="" disabled>
-                          Assign technician...
-                        </option>
-                        {technicians.map((tech) => (
-                          <option key={tech._id} value={tech._id}>
-                            {tech.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
                   </div>
-                </div>
-              ))}
+                </form>
+
+                {notices.length > 0 && (
+                  <div className="mt-4 space-y-2 border-t border-[#E2DBD0] pt-3">
+                    {notices.map((notice) => (
+                      <div
+                        key={notice._id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#FAF8F4] px-3 py-2 text-xs"
+                      >
+                        <span className="flex items-center gap-1.5 font-semibold text-[#18222B]">
+                          {notice.pinned && (
+                            <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
+                          )}
+                          {notice.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNotice(notice._id)}
+                          aria-label={`Delete notice ${notice.title}`}
+                          className="rounded p-1 text-[#B91C1C] hover:bg-[#FEE2E2]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           )}
-        </section>
 
-        {/* Amenity & Notice creation */}
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-              <Building2 className="h-4 w-4 text-[#D96B43]" />
-              Add Amenity
-            </h2>
-            <form onSubmit={handleCreateAmenity} className="space-y-3">
-              <input
-                type="text"
-                value={amenityName}
-                onChange={(e) => setAmenityName(e.target.value)}
-                placeholder="Amenity name (e.g., Clubhouse Hall)"
-                className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                required
-              />
-              <input
-                type="text"
-                value={amenityLocation}
-                onChange={(e) => setAmenityLocation(e.target.value)}
-                placeholder="Location (e.g., Tower A Ground Floor)"
-                className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                className="rounded-xl px-4 py-2 text-sm font-semibold text-white"
-                style={{ backgroundColor: "var(--brand-primary)" }}
-              >
-                Create Amenity
-              </button>
-            </form>
-          </section>
+          {(showAll || activeSection === "dues") && (
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-bold text-[#18222B]">
+                    Society Dues Overview
+                  </h2>
+                  <p className="text-xs text-[#5A6872]">
+                    Paid: ₹{dueSummary.totalPaid} • Pending: ₹
+                    {dueSummary.totalPending} • Overdue: ₹
+                    {dueSummary.totalOverdue}
+                  </p>
+                </div>
 
-          <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-              <Bell className="h-4 w-4 text-[#D96B43]" />
-              Publish Society Notice ({notices.length})
-            </h2>
-            <form onSubmit={handleCreateNotice} className="space-y-3">
-              <input
-                type="text"
-                value={noticeTitle}
-                onChange={(e) => setNoticeTitle(e.target.value)}
-                placeholder="Notice title"
-                className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                required
-              />
-              <textarea
-                rows={2}
-                value={noticeBody}
-                onChange={(e) => setNoticeBody(e.target.value)}
-                placeholder="Announcement details..."
-                className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                required
-              />
-              <button
-                type="submit"
-                className="rounded-xl px-4 py-2 text-sm font-semibold text-white"
-                style={{ backgroundColor: "var(--brand-secondary)" }}
-              >
-                Publish Notice
-              </button>
-            </form>
-          </section>
-        </div>
-
-        {/* Society dues overview */}
-        <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-          <h2 className="mb-4 text-base font-bold text-[#18222B]">
-            Society Dues Overview
-          </h2>
-          {dues.length === 0 ? (
-            <p className="text-sm text-[#5A6872]">No dues records available.</p>
-          ) : (
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-              {dues.map((due) => (
-                <div
-                  key={due._id}
-                  className="flex items-center justify-between rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3.5"
+                <form
+                  onSubmit={handleGenerateDues}
+                  className="flex flex-wrap items-center gap-2"
                 >
-                  <div>
-                    <p className="text-sm font-semibold text-[#18222B]">
-                      Flat {due.flatId?.flatNumber || due.flatNumber || "—"} • {due.month || due.billingPeriod}
-                    </p>
-                    <p className="text-xs text-[#5A6872]">₹{due.amount}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={due.status} />
-                    {String(due.status).toLowerCase() !== "paid" && (
-                      <button
-                        type="button"
-                        onClick={() => handleMarkDuePaid(due._id)}
-                        className="text-xs font-semibold text-[#1E3A4C] hover:underline"
-                      >
-                        Mark Paid
-                      </button>
-                    )}
-                  </div>
+                  <input
+                    type="month"
+                    value={billingMonth}
+                    onChange={(e) => setBillingMonth(e.target.value)}
+                    className="rounded-xl border border-[#E2DBD0] px-3 py-1.5 text-xs"
+                    required
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={dueAmount}
+                    onChange={(e) => setDueAmount(e.target.value)}
+                    placeholder="Amount"
+                    className="w-24 rounded-xl border border-[#E2DBD0] px-3 py-1.5 text-xs"
+                    required
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white"
+                    style={{ backgroundColor: "var(--brand-primary)" }}
+                  >
+                    Generate Monthly Dues
+                  </button>
+                </form>
+              </div>
+
+              {dues.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  No dues records available.
+                </p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {dues.map((due) => (
+                    <div
+                      key={due._id}
+                      className="flex items-center justify-between rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3.5"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-[#18222B]">
+                          Flat {due.flatId?.flatNumber || "—"} •{" "}
+                          {due.billingMonth}
+                        </p>
+                        <p className="text-xs text-[#5A6872]">₹{due.amount}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={due.status} />
+                        {String(due.status).toLowerCase() !== "paid" && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkDuePaid(due._id)}
+                            className="text-xs font-semibold text-[#1E3A4C] hover:underline"
+                          >
+                            Mark Paid
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+            </section>
           )}
-        </section>
-      </main>
+        </main>
+      </div>
 
       <TicketModal
         isOpen={Boolean(selectedTicket)}

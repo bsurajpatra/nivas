@@ -1,27 +1,16 @@
 /**
- * Top navigation bar showing the circular Nivas emblem, user role badge,
- * assigned flat label (when applicable), and logout button.
+ * Compact top header bar paired with Sidebar.jsx.
+ * Provides the mobile drawer trigger, active section heading, and optional status pill.
  */
-import { LogOut, Home } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { Menu } from "lucide-react";
 
-const ROLE_LABELS = {
-  resident: "Resident",
-  admin: "Admin",
-  tech: "Technician",
-  guard: "Guard",
-};
-
-export default function Navbar() {
-  const { user, logout } = useAuth();
-
-  const roleLabel = ROLE_LABELS[user?.role] || user?.role || "Member";
-  const flatLabel =
-    user?.flatNumber ||
-    user?.flat?.flatNumber ||
-    user?.flat?.label ||
-    null;
-
+export default function Navbar({
+  title,
+  subtitle,
+  statusLabel,
+  isMobileMenuOpen = false,
+  onOpenMobileMenu,
+}) {
   return (
     <header
       className="sticky top-0 z-30 border-b"
@@ -30,68 +19,43 @@ export default function Navbar() {
         borderColor: "var(--border-subtle)",
       }}
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
-          <img
-            src="/logo.png"
-            alt="Nivas emblem"
-            className="h-10 w-10 rounded-full object-cover ring-2 ring-[#E2DBD0]"
-          />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-bold tracking-tight text-[#18222B]">
-                Nivas
-              </span>
-              <span
-                className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                style={{
-                  backgroundColor: "#1E3A4C",
-                  color: "#FFFFFF",
-                }}
-              >
-                {roleLabel}
-              </span>
-            </div>
-            <p className="text-xs text-[#5A6872]">
-              Residential Community Operations
-            </p>
+      <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          {onOpenMobileMenu && (
+            <button
+              type="button"
+              onClick={onOpenMobileMenu}
+              aria-label="Open navigation menu"
+              aria-expanded={isMobileMenuOpen}
+              className="inline-flex rounded-xl border p-2 text-[#18222B] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43] lg:hidden"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+          )}
+
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-bold tracking-tight text-[#18222B] sm:text-xl">
+              {title}
+            </h1>
+            {subtitle && (
+              <p className="truncate text-xs text-[#5A6872]">{subtitle}</p>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {flatLabel && (
-            <span
-              className="hidden items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium sm:inline-flex"
-              style={{
-                backgroundColor: "var(--bg-subtle)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <Home className="h-3.5 w-3.5 text-[#D96B43]" />
-              Flat {flatLabel}
-            </span>
-          )}
-
-          {user?.name && (
-            <span className="hidden text-sm font-medium text-[#5A6872] md:inline">
-              {user.name}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={logout}
-            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition hover:bg-[#F1ECE4]"
+        {statusLabel && (
+          <span
+            className="shrink-0 rounded-full border px-3 py-1 text-xs font-semibold"
             style={{
+              backgroundColor: "var(--bg-canvas)",
               borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
+              color: "var(--brand-secondary)",
             }}
           >
-            <LogOut className="h-4 w-4 text-[#D96B43]" />
-            <span>Logout</span>
-          </button>
-        </div>
+            {statusLabel}
+          </span>
+        )}
       </div>
     </header>
   );

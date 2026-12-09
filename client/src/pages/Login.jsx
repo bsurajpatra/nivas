@@ -11,7 +11,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 const ROLE_HOME_ROUTE = {
   resident: "/resident",
   admin: "/admin",
-  tech: "/technician",
+  technician: "/technician",
   guard: "/guard",
 };
 
