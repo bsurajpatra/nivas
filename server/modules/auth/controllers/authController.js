@@ -1,6 +1,7 @@
 /**
  * Auth controller handling user registration, JWT login, current profile lookup,
- * and admin technician listing. Signs tokens strictly with env.jwtSecret.
+ * profile updates (name/phone), password changes, and admin technician listing.
+ * Signs tokens strictly with env.jwtSecret.
  */
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -27,6 +28,7 @@ function sanitizeUser(userDoc) {
     id: userDoc._id,
     name: userDoc.name,
     email: userDoc.email,
+    phone: userDoc.phone || "",
     role: userDoc.role,
     flatId: userDoc.flatId || null,
   };
@@ -178,6 +180,110 @@ export async function getMe(req, res, next) {
     return res.status(200).json({
       success: true,
       user: sanitizeUser(user),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PATCH /api/auth/profile
+ * Updates the authenticated user's display name and/or phone number.
+ */
+export async function updateProfile(req, res, next) {
+  try {
+    const { name, phone } = req.body;
+    if (name === undefined && phone === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide name and/or phone to update.",
+      });
+    }
+
+    const user = await User.findById(req.user.id).populate("flatId");
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) {
+        return res.status(400).json({
+          success: false,
+          message: "Name cannot be empty.",
+        });
+      }
+      user.name = trimmedName;
+    }
+
+    if (phone !== undefined) {
+      const trimmedPhone = String(phone).trim();
+      if (trimmedPhone.length > 20) {
+        return res.status(400).json({
+          success: false,
+          message: "Phone number must be 20 characters or fewer.",
+        });
+      }
+      user.phone = trimmedPhone;
+    }
+
+    await user.save();
+    return res.status(200).json({
+      success: true,
+      user: sanitizeUser(user),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PATCH /api/auth/change-password
+ * Verifies currentPassword via bcryptjs and replaces passwordHash with the new password.
+ * Returns 400 (rather than 401) on wrong currentPassword so active sessions stay intact.
+ */
+export async function changePassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "currentPassword and newPassword are required.",
+      });
+    }
+
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 6 characters.",
+      });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    const matches = await bcrypt.compare(String(currentPassword), user.passwordHash);
+    if (!matches) {
+      return res.status(400).json({
+        success: false,
+        message: "Current password is incorrect.",
+      });
+    }
+
+    user.passwordHash = await bcrypt.hash(String(newPassword), BCRYPT_SALT_ROUNDS);
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Password updated successfully.",
     });
   } catch (err) {
     return next(err);

@@ -1,6 +1,6 @@
 /**
- * Provides authentication state, JWT persistence, and login/logout helpers.
- * Communicates with /auth/login using the strictly configured Axios apiClient.
+ * Provides authentication state, JWT persistence, profile sync, and login/logout helpers.
+ * Communicates with /auth/* endpoints using the strictly configured Axios apiClient.
  */
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import apiClient from "../api/client";
@@ -30,6 +30,21 @@ export function AuthProvider({ children }) {
     setToken(nextToken);
     setUser(nextUser);
   }, []);
+
+  // Keeps localStorage and React user state synchronized after profile edits.
+  const updateUser = useCallback((nextUser) => {
+    if (!nextUser) return;
+    localStorage.setItem(USER_KEY, JSON.stringify(nextUser));
+    setUser(nextUser);
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const { data } = await apiClient.get("/auth/me");
+    if (data?.user) {
+      updateUser(data.user);
+    }
+    return data?.user;
+  }, [updateUser]);
 
   const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
@@ -61,8 +76,10 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(token && user),
       login,
       logout,
+      updateUser,
+      refreshProfile,
     }),
-    [user, token, login, logout]
+    [user, token, login, logout, updateUser, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

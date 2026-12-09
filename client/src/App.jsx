@@ -9,6 +9,7 @@ import ResidentDashboard from "./pages/ResidentDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import TechnicianDashboard from "./pages/TechnicianDashboard";
 import GuardGate from "./pages/GuardGate";
+import Profile from "./pages/Profile";
 
 const ROLE_HOME_ROUTE = {
   resident: "/resident",
@@ -75,6 +76,16 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={["guard"]}>
                 <GuardGate />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute
+                allowedRoles={["resident", "admin", "technician", "guard"]}
+              >
+                <Profile />
               </ProtectedRoute>
             }
           />

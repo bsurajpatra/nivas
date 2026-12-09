@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
+import ProfilePanel from "../components/ProfilePanel";
 import Sidebar from "../components/Sidebar";
 import SlotGrid, { DEFAULT_TIME_SLOTS } from "../components/SlotGrid";
 import StatusBadge from "../components/StatusBadge";
@@ -81,9 +82,11 @@ export default function ResidentDashboard() {
     },
   ];
 
-  const activeNavItem =
-    navItems.find((item) => item.id === activeTab) || navItems[0];
-  useDocumentTitle(`${activeNavItem.label} — Resident`, unpaidDuesCount);
+  const activeLabel =
+    activeTab === "profile"
+      ? "Profile"
+      : (navItems.find((item) => item.id === activeTab) || navItems[0]).label;
+  useDocumentTitle(`${activeLabel} — Resident`, unpaidDuesCount);
 
   const loadDashboardData = useCallback(async () => {
     try {
@@ -277,11 +280,7 @@ export default function ResidentDashboard() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
-          title={activeNavItem.label}
-          subtitle="Resident Portal • Amenities, Maintenance, Gate Passes, Dues & Notices"
-          statusLabel={
-            unpaidDuesCount > 0 ? `${unpaidDuesCount} Due Pending` : "All Dues Paid"
-          }
+          title={activeLabel}
           isMobileMenuOpen={isMobileMenuOpen}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
         />
@@ -645,6 +644,8 @@ export default function ResidentDashboard() {
               subtitle="Society-wide and resident-targeted published notices"
             />
           )}
+
+          {activeTab === "profile" && <ProfilePanel />}
         </main>
       </div>
 

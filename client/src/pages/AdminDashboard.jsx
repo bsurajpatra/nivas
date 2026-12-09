@@ -14,6 +14,7 @@ import {
   Wrench,
 } from "lucide-react";
 import Navbar from "../components/Navbar";
+import ProfilePanel from "../components/ProfilePanel";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
@@ -123,9 +124,11 @@ export default function AdminDashboard() {
     },
   ];
 
-  const activeNavItem =
-    navItems.find((item) => item.id === activeSection) || navItems[0];
-  useDocumentTitle(`${activeNavItem.label} — Admin`, openTicketCount);
+  const activeLabel =
+    activeSection === "profile"
+      ? "Profile"
+      : (navItems.find((item) => item.id === activeSection) || navItems[0]).label;
+  useDocumentTitle(`${activeLabel} — Admin`, openTicketCount);
 
   const loadAdminData = useCallback(async () => {
     const [ticketsRes, techRes, amenitiesRes, noticesRes, duesRes] =
@@ -327,9 +330,7 @@ export default function AdminDashboard() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
-          title={activeNavItem.label}
-          subtitle="Admin Console • Ticket Triage, Amenities, Notices & Society Dues"
-          statusLabel={`${openTicketCount} Open Tickets`}
+          title={activeLabel}
           isMobileMenuOpen={isMobileMenuOpen}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
         />
@@ -899,6 +900,7 @@ export default function AdminDashboard() {
               )}
             </section>
           )}
+          {activeSection === "profile" && <ProfilePanel />}
         </main>
       </div>
 

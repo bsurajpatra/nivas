@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bell, CheckCircle2, Play, Upload, Wrench } from "lucide-react";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
+import ProfilePanel from "../components/ProfilePanel";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
@@ -54,9 +55,11 @@ export default function TechnicianDashboard() {
     },
   ];
 
-  const activeNavItem =
-    navItems.find((item) => item.id === activeSection) || navItems[0];
-  useDocumentTitle(`${activeNavItem.label} — Technician`, activeTickets.length);
+  const activeLabel =
+    activeSection === "profile"
+      ? "Profile"
+      : (navItems.find((item) => item.id === activeSection) || navItems[0]).label;
+  useDocumentTitle(`${activeLabel} — Technician`, activeTickets.length);
 
   const loadData = useCallback(async () => {
     const [ticketsRes, noticesRes] = await Promise.allSettled([
@@ -143,9 +146,7 @@ export default function TechnicianDashboard() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
-          title={activeNavItem.label}
-          subtitle="Technician Portal • Start repairs, upload completion photos & view staff notices"
-          statusLabel={`${activeTickets.length} Active`}
+          title={activeLabel}
           isMobileMenuOpen={isMobileMenuOpen}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
         />
@@ -170,7 +171,9 @@ export default function TechnicianDashboard() {
             </div>
           )}
 
-          {activeSection === "notices" ? (
+          {activeSection === "profile" ? (
+            <ProfilePanel />
+          ) : activeSection === "notices" ? (
             <NoticeFeed
               notices={notices}
               subtitle="Society-wide and staff-targeted published notices"

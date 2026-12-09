@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bell, ClipboardList, LogIn, ShieldCheck, Users } from "lucide-react";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
+import ProfilePanel from "../components/ProfilePanel";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import apiClient from "../api/client";
@@ -41,9 +42,11 @@ export default function GuardGate() {
     },
   ];
 
-  const activeNavItem =
-    navItems.find((item) => item.id === activeSection) || navItems[0];
-  useDocumentTitle(`${activeNavItem.label} — Gate`, activeVisitors.length);
+  const activeLabel =
+    activeSection === "profile"
+      ? "Profile"
+      : (navItems.find((item) => item.id === activeSection) || navItems[0]).label;
+  useDocumentTitle(`${activeLabel} — Gate`, activeVisitors.length);
 
   const loadGateData = useCallback(async () => {
     const [passesRes, noticesRes] = await Promise.allSettled([
@@ -113,9 +116,7 @@ export default function GuardGate() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Navbar
-          title={activeNavItem.label}
-          subtitle="Gate Security • Verify 6-digit resident passes & view staff notices"
-          statusLabel={`${activeVisitors.length} Inside`}
+          title={activeLabel}
           isMobileMenuOpen={isMobileMenuOpen}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
         />
@@ -272,6 +273,8 @@ export default function GuardGate() {
               subtitle="Society-wide and staff-targeted published notices"
             />
           )}
+
+          {activeSection === "profile" && <ProfilePanel />}
         </main>
       </div>
     </div>
