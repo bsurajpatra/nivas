@@ -22,17 +22,18 @@ const DEMO_PASSWORD = "Password123!";
 const BCRYPT_SALT_ROUNDS = 10;
 
 const FLATS_SEED = [
-  { flatNumber: "A-101", ownerName: "Aarav Mehta", sqFt: 1250 },
-  { flatNumber: "A-102", ownerName: "Priya Nair", sqFt: 1180 },
-  { flatNumber: "A-201", ownerName: "Rohan Kulkarni", sqFt: 1320 },
-  { flatNumber: "B-101", ownerName: "Sneha Iyer", sqFt: 1450 },
-  { flatNumber: "B-202", ownerName: "Vikram Joshi", sqFt: 1450 },
-  { flatNumber: "B-302", ownerName: "Ananya Deshmukh", sqFt: 1600 },
+  { block: "A", flatNumber: "A-101", ownerName: "Aarav Mehta", sqFt: 1250 },
+  { block: "A", flatNumber: "A-102", ownerName: "Priya Nair", sqFt: 1180 },
+  { block: "A", flatNumber: "A-201", ownerName: "Rohan Kulkarni", sqFt: 1320 },
+  { block: "B", flatNumber: "B-101", ownerName: "Sneha Iyer", sqFt: 1450 },
+  { block: "B", flatNumber: "B-202", ownerName: "Vikram Joshi", sqFt: 1450 },
+  { block: "B", flatNumber: "B-302", ownerName: "Ananya Deshmukh", sqFt: 1600 },
 ];
 
 const AMENITIES_SEED = [
   {
     name: "Badminton Court",
+    description: "Indoor synthetic court in the sports pavilion.",
     openHour: 6,
     closeHour: 22,
     slotDurationMins: 60,
@@ -40,6 +41,7 @@ const AMENITIES_SEED = [
   },
   {
     name: "Clubhouse Hall",
+    description: "Multipurpose resident hall for gatherings and events.",
     openHour: 8,
     closeHour: 22,
     slotDurationMins: 120,
@@ -47,6 +49,7 @@ const AMENITIES_SEED = [
   },
   {
     name: "Swimming Pool",
+    description: "Temperature-regulated lap pool with lifeguard hours.",
     openHour: 6,
     closeHour: 20,
     slotDurationMins: 60,
@@ -62,7 +65,12 @@ async function upsertOnce(Model, filter, doc) {
   return Model.findOneAndUpdate(
     filter,
     { $setOnInsert: doc },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    {
+      upsert: true,
+      returnDocument: "after",
+      runValidators: true,
+      setDefaultsOnInsert: true,
+    }
   );
 }
 
@@ -70,12 +78,12 @@ async function seedDatabase() {
   await mongoose.connect(env.mongoUri);
   console.log("Connected to MongoDB Atlas for seeding.");
 
-  // 1. Seed Flats
+  // 1. Seed Flats (keyed on compound unique index { block, flatNumber })
   const flatMap = new Map();
   for (const flatData of FLATS_SEED) {
     const flatDoc = await upsertOnce(
       Flat,
-      { flatNumber: flatData.flatNumber },
+      { block: flatData.block, flatNumber: flatData.flatNumber },
       flatData
     );
     flatMap.set(flatData.flatNumber, flatDoc);
@@ -86,35 +94,35 @@ async function seedDatabase() {
   const flatB101 = flatMap.get("B-101");
 
   // 2. Seed Demo Role Accounts
-  // Hash explicitly here because findOneAndUpdate bypasses Mongoose pre('save') hooks.
+  // Hash explicitly here because findOneAndUpdate bypasses Mongoose pre-save hooks.
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, BCRYPT_SALT_ROUNDS);
 
   const usersSeed = [
     {
       name: "Aarav Mehta",
       email: "resident@nivas.app",
-      password: passwordHash,
+      passwordHash,
       role: "resident",
       flatId: flatA101._id,
     },
     {
       name: "Kavita Sharma",
       email: "admin@nivas.app",
-      password: passwordHash,
+      passwordHash,
       role: "admin",
       flatId: null,
     },
     {
       name: "Suresh Patil",
       email: "tech@nivas.app",
-      password: passwordHash,
+      passwordHash,
       role: "technician",
       flatId: null,
     },
     {
       name: "Rajesh Singh",
       email: "guard@nivas.app",
-      password: passwordHash,
+      passwordHash,
       role: "guard",
       flatId: null,
     },
@@ -148,7 +156,7 @@ async function seedDatabase() {
   const badmintonCourt = amenityMap.get("Badminton Court");
 
   // 4. Seed Sample Booking for Flat A-101
-  // Keyed on flatId + amenityId + startTime + status so re-seeding across dates stays idempotent.
+  // Check by flatId + amenityId + startTime + status so re-seeding across dates stays idempotent.
   const todayIso = new Date().toISOString().slice(0, 10);
   const existingBooking = await Booking.findOne({
     flatId: flatA101._id,
@@ -160,7 +168,7 @@ async function seedDatabase() {
     await Booking.create({
       amenityId: badmintonCourt._id,
       flatId: flatA101._id,
-      userId: residentUser._id,
+      bookedBy: residentUser._id,
       date: todayIso,
       startTime: "07:00",
       endTime: "08:00",
@@ -171,6 +179,7 @@ async function seedDatabase() {
   // 5. Seed Maintenance Tickets across workflow stages: Open -> Assigned -> In Progress -> Resolved
   const now = new Date();
   const hoursAgo = (h) => new Date(now.getTime() - h * 60 * 60 * 1000);
+  const hoursFromNow = (h) => new Date(now.getTime() + h * 60 * 60 * 1000);
 
   const ticketsSeed = [
     {
@@ -186,7 +195,7 @@ async function seedDatabase() {
           status: "Open",
           note: "Ticket raised by resident",
           updatedBy: residentUser._id,
-          at: hoursAgo(2),
+          timestamp: hoursAgo(2),
         },
       ],
     },
@@ -203,13 +212,13 @@ async function seedDatabase() {
           status: "Open",
           note: "Ticket raised by resident",
           updatedBy: residentUser._id,
-          at: hoursAgo(8),
+          timestamp: hoursAgo(8),
         },
         {
           status: "Assigned",
           note: "Assigned to technician Suresh Patil",
           updatedBy: adminUser._id,
-          at: hoursAgo(6),
+          timestamp: hoursAgo(6),
         },
       ],
     },
@@ -226,19 +235,19 @@ async function seedDatabase() {
           status: "Open",
           note: "Ticket raised",
           updatedBy: residentUser._id,
-          at: hoursAgo(24),
+          timestamp: hoursAgo(24),
         },
         {
           status: "Assigned",
           note: "Assigned to technician",
           updatedBy: adminUser._id,
-          at: hoursAgo(20),
+          timestamp: hoursAgo(20),
         },
         {
           status: "In Progress",
           note: "Replacement cartridge inspection underway",
           updatedBy: techUser._id,
-          at: hoursAgo(4),
+          timestamp: hoursAgo(4),
         },
       ],
     },
@@ -250,31 +259,30 @@ async function seedDatabase() {
       createdBy: residentUser._id,
       assignedTo: techUser._id,
       status: "Resolved",
-      resolutionNote: "Replaced loose speaker terminal and tested lobby call.",
       timeline: [
         {
           status: "Open",
           note: "Ticket raised by resident",
           updatedBy: residentUser._id,
-          at: hoursAgo(48),
+          timestamp: hoursAgo(48),
         },
         {
           status: "Assigned",
           note: "Assigned to technician",
           updatedBy: adminUser._id,
-          at: hoursAgo(44),
+          timestamp: hoursAgo(44),
         },
         {
           status: "In Progress",
           note: "Opened intercom panel",
           updatedBy: techUser._id,
-          at: hoursAgo(36),
+          timestamp: hoursAgo(36),
         },
         {
           status: "Resolved",
           note: "Replaced loose speaker terminal and tested lobby call.",
           updatedBy: techUser._id,
-          at: hoursAgo(30),
+          timestamp: hoursAgo(30),
         },
       ],
     },
@@ -294,20 +302,22 @@ async function seedDatabase() {
       flatId: flatA101._id,
       createdBy: residentUser._id,
       visitorName: "Rohan Verma",
-      purpose: "Courier Delivery",
+      visitorType: "Delivery",
       passCode: "482910",
-      validDate: todayIso,
+      validFrom: hoursAgo(1),
+      validUntil: hoursFromNow(11),
       status: "Expected",
     },
     {
       flatId: flatA101._id,
       createdBy: residentUser._id,
       visitorName: "Neha Kapoor",
-      purpose: "Family Guest",
+      visitorType: "Guest",
       passCode: "739204",
-      validDate: todayIso,
+      validFrom: hoursAgo(2),
+      validUntil: hoursFromNow(10),
+      checkInAt: hoursAgo(1),
       status: "Checked In",
-      checkedInAt: hoursAgo(1),
     },
   ];
 
@@ -323,32 +333,30 @@ async function seedDatabase() {
   const duesSeed = [
     {
       flatId: flatA101._id,
-      month: "2026-12",
+      billingMonth: "2026-12",
       amount: 3500,
       status: "Pending",
-      dueDate: new Date("2026-12-15T00:00:00Z"),
     },
     {
       flatId: flatA101._id,
-      month: "2026-11",
+      billingMonth: "2026-11",
       amount: 3500,
       status: "Paid",
-      dueDate: new Date("2026-11-15T00:00:00Z"),
       paidAt: new Date("2026-11-10T10:30:00Z"),
+      transactionRef: "TXN-202611-A101",
     },
     {
       flatId: flatB101._id,
-      month: "2026-12",
+      billingMonth: "2026-12",
       amount: 4200,
       status: "Pending",
-      dueDate: new Date("2026-12-15T00:00:00Z"),
     },
   ];
 
   for (const dueData of duesSeed) {
     await upsertOnce(
       Due,
-      { flatId: dueData.flatId, month: dueData.month },
+      { flatId: dueData.flatId, billingMonth: dueData.billingMonth },
       dueData
     );
   }
@@ -359,14 +367,14 @@ async function seedDatabase() {
       title: "Overhead Water Tank Cleaning Schedule",
       body: "Water supply will remain paused in Tower A & B on Sunday between 10:00 AM and 1:00 PM for quarterly tank sanitization.",
       category: "Maintenance",
-      isPinned: true,
+      pinned: true,
       createdBy: adminUser._id,
     },
     {
       title: "Winter Community Cultural Evening",
       body: "Join neighbors at the Clubhouse Hall this Saturday at 6:30 PM for tea and acoustic music.",
-      category: "Event",
-      isPinned: false,
+      category: "General",
+      pinned: false,
       createdBy: adminUser._id,
     },
   ];
