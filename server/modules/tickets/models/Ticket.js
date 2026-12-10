@@ -64,6 +64,13 @@ const ticketSchema = new mongoose.Schema(
       ref: "User",
       default: null,
     },
+    // Tracks which admin assigned the technician so subsequent status updates
+    // notify that responsible admin rather than broadcasting to every admin.
+    assignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     category: {
       type: String,
       enum: TICKET_CATEGORIES,

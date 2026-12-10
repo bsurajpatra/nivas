@@ -4,8 +4,36 @@
  *   Open -> Assigned (admin) -> In Progress (technician/admin)
  *     -> Resolved (technician/admin) -> Verified (resident own flat)
  */
+import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
 import User from "../../auth/models/User.js";
 import Ticket, { TICKET_STATUSES } from "../models/Ticket.js";
+
+/**
+ * Resolves the single responsible admin for a ticket: prefers the admin who
+ * assigned the technician (ticket.assignedBy), falling back to the primary admin
+ * only when no assigning admin is recorded yet.
+ */
+async function resolveResponsibleAdmin(assignedBy) {
+  if (assignedBy?._id && assignedBy?.email) {
+    return assignedBy;
+  }
+  if (assignedBy) {
+    const admin = await User.findById(assignedBy).select("name email role");
+    if (admin?.email) return admin;
+  }
+  return User.findOne({ role: "admin" })
+    .sort({ createdAt: 1 })
+    .select("name email role");
+}
+
+function tryEmitMail(eventName, payload) {
+  if (!payload?.to) return;
+  try {
+    emitMailEvent(eventName, payload);
+  } catch (err) {
+    console.error(`[Tickets] Failed to emit "${eventName}":`, err.message);
+  }
+}
 
 /**
  * GET /api/tickets
@@ -93,6 +121,42 @@ export async function createTicket(req, res, next) {
       ],
     });
 
+    const [resident, primaryAdmin] = await Promise.all([
+      User.findById(req.user.id)
+        .select("name email")
+        .populate("flatId", "flatNumber"),
+      resolveResponsibleAdmin(null),
+    ]);
+
+    const basePayload = {
+      ticketId: ticket._id,
+      title: ticket.title,
+      category: ticket.category,
+      flatNumber: resident?.flatId?.flatNumber || "",
+      description: ticket.description,
+    };
+
+    if (resident?.email) {
+      tryEmitMail(MAIL_EVENTS.TICKET_CREATED_RESIDENT, {
+        to: resident.email,
+        name: resident.name,
+        ...basePayload,
+      });
+    }
+
+    if (primaryAdmin?.email) {
+      tryEmitMail(MAIL_EVENTS.TICKET_CREATED_ADMIN, {
+        to: primaryAdmin.email,
+        name: primaryAdmin.name,
+        residentName: resident?.name,
+        residentEmail: resident?.email,
+        issuedBy: resident?.email
+          ? { name: resident.name, email: resident.email, role: "resident" }
+          : null,
+        ...basePayload,
+      });
+    }
+
     return res.status(201).json({ success: true, ticket });
   } catch (err) {
     return next(err);
@@ -131,7 +195,7 @@ export async function assignTicket(req, res, next) {
     const technician = await User.findOne({
       _id: technicianId,
       role: "technician",
-    });
+    }).select("name email phone role");
     if (!technician) {
       return res.status(404).json({
         success: false,
@@ -139,16 +203,71 @@ export async function assignTicket(req, res, next) {
       });
     }
 
+    const assignNote = note
+      ? String(note).trim()
+      : `Assigned to ${technician.name}`;
+
     ticket.assignedTo = technician._id;
+    ticket.assignedBy = req.user.id;
     ticket.status = "Assigned";
     ticket.timeline.push({
       status: "Assigned",
       updatedBy: req.user.id,
-      note: note ? String(note).trim() : `Assigned to ${technician.name}`,
+      note: assignNote,
       timestamp: new Date(),
     });
 
     await ticket.save();
+
+    const [adminActor, populatedTicket] = await Promise.all([
+      User.findById(req.user.id).select("name email role"),
+      Ticket.findById(ticket._id)
+        .populate("flatId", "flatNumber")
+        .populate("createdBy", "name email"),
+    ]);
+
+    const issuedBy = adminActor
+      ? {
+          name: adminActor.name,
+          email: adminActor.email,
+          role: adminActor.role,
+        }
+      : null;
+    const flatNumber = populatedTicket?.flatId?.flatNumber || "";
+    const resident = populatedTicket?.createdBy;
+
+    if (technician.email) {
+      tryEmitMail(MAIL_EVENTS.TICKET_ASSIGNED_WORKER, {
+        to: technician.email,
+        name: technician.name,
+        ticketId: ticket._id,
+        title: ticket.title,
+        category: ticket.category,
+        flatNumber,
+        description: ticket.description,
+        residentName: resident?.name,
+        residentEmail: resident?.email,
+        note: assignNote,
+        issuedBy,
+      });
+    }
+
+    if (resident?.email) {
+      tryEmitMail(MAIL_EVENTS.TICKET_ASSIGNED_RESIDENT, {
+        to: resident.email,
+        name: resident.name,
+        ticketId: ticket._id,
+        title: ticket.title,
+        category: ticket.category,
+        flatNumber,
+        workerName: technician.name,
+        workerPhone: technician.phone || "",
+        workerEmail: technician.email,
+        note: assignNote,
+        issuedBy,
+      });
+    }
+
     return res.status(200).json({ success: true, ticket });
   } catch (err) {
     return next(err);
@@ -240,15 +359,112 @@ export async function updateTicketStatus(req, res, next) {
       });
     }
 
+    const statusNote = note
+      ? String(note).trim()
+      : `Status updated to ${nextStatus}`;
+
     ticket.status = nextStatus;
     ticket.timeline.push({
       status: nextStatus,
       updatedBy: userId,
-      note: note ? String(note).trim() : `Status updated to ${nextStatus}`,
+      note: statusNote,
       timestamp: new Date(),
     });
 
     await ticket.save();
+
+    const [populatedTicket, actor, responsibleAdmin] = await Promise.all([
+      Ticket.findById(ticket._id)
+        .populate("flatId", "flatNumber")
+        .populate("createdBy", "name email")
+        .populate("assignedTo", "name email phone"),
+      User.findById(userId).select("name email role"),
+      resolveResponsibleAdmin(ticket.assignedBy),
+    ]);
+
+    const flatNumber = populatedTicket?.flatId?.flatNumber || "";
+    const resident = populatedTicket?.createdBy;
+    const worker = populatedTicket?.assignedTo;
+    const actorInfo = actor
+      ? { name: actor.name, email: actor.email, role: actor.role }
+      : null;
+
+    if (nextStatus === "In Progress") {
+      const payload = {
+        ticketId: ticket._id,
+        title: ticket.title,
+        category: ticket.category,
+        flatNumber,
+        workerName: worker?.name || actor?.name || "Technician",
+        note: statusNote,
+        updatedBy: actorInfo,
+      };
+      if (resident?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_IN_PROGRESS, {
+          to: resident.email,
+          name: resident.name,
+          ...payload,
+        });
+      }
+      if (responsibleAdmin?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_IN_PROGRESS, {
+          to: responsibleAdmin.email,
+          name: responsibleAdmin.name,
+          ...payload,
+        });
+      }
+    } else if (nextStatus === "Resolved") {
+      const payload = {
+        ticketId: ticket._id,
+        title: ticket.title,
+        category: ticket.category,
+        flatNumber,
+        workerName: worker?.name || actor?.name || "Technician",
+        note: statusNote,
+        updatedBy: actorInfo,
+      };
+      if (resident?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_RESOLVED, {
+          to: resident.email,
+          name: resident.name,
+          isResidentRecipient: true,
+          ...payload,
+        });
+      }
+      if (responsibleAdmin?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_RESOLVED, {
+          to: responsibleAdmin.email,
+          name: responsibleAdmin.name,
+          isResidentRecipient: false,
+          ...payload,
+        });
+      }
+    } else if (nextStatus === "Verified") {
+      const payload = {
+        ticketId: ticket._id,
+        title: ticket.title,
+        category: ticket.category,
+        flatNumber,
+        residentName: resident?.name || actor?.name || "Resident",
+        note: statusNote,
+        updatedBy: actorInfo,
+      };
+      if (responsibleAdmin?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_VERIFIED, {
+          to: responsibleAdmin.email,
+          name: responsibleAdmin.name,
+          ...payload,
+        });
+      }
+      if (worker?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_VERIFIED, {
+          to: worker.email,
+          name: worker.name,
+          ...payload,
+        });
+      }
+    }
+
     return res.status(200).json({ success: true, ticket });
   } catch (err) {
     return next(err);

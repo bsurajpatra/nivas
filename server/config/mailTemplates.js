@@ -1,6 +1,6 @@
 /**
  * Centralized, plain and readable email templates for Nivas notifications.
- * Includes forgot-password and visitor pass lifecycle templates (created, checked in, checked out).
+ * Includes forgot-password, visitor pass lifecycle, and maintenance ticket lifecycle templates.
  */
 
 function escapeHtml(value) {
@@ -16,6 +16,61 @@ function formatDateTime(value) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+function shortTicketCode(ticketId) {
+  if (!ticketId) return "—";
+  return `#${String(ticketId).slice(-6).toUpperCase()}`;
+}
+
+function formatActorLabel(actor) {
+  if (!actor?.name) return "";
+  const rolePart = actor.role ? ` (${actor.role})` : "";
+  const emailPart = actor.email ? ` — ${actor.email}` : "";
+  return `${actor.name}${rolePart}${emailPart}`;
+}
+
+function buildTicketTemplate({
+  recipientName,
+  heading,
+  subject,
+  intro,
+  rows = [],
+  outro = "",
+}) {
+  const safeName = recipientName ? escapeHtml(recipientName) : "Member";
+  const textRows = rows
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([label, value]) => `- ${label}: ${value}`);
+  const htmlRows = rows
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(
+      ([label, value]) =>
+        `<li><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</li>`
+    )
+    .join("");
+
+  return {
+    subject,
+    text: [
+      `Hi ${recipientName || "Member"},`,
+      "",
+      intro,
+      ...textRows,
+      ...(outro ? ["", outro] : []),
+      "",
+      "— Nivas",
+    ].join("\n"),
+    html: simpleEmailHtml(
+      heading,
+      `
+        <p>Hi ${safeName},</p>
+        <p>${escapeHtml(intro)}</p>
+        <ul>${htmlRows}</ul>
+        ${outro ? `<p style="font-size: 13px; color: #555555;">${escapeHtml(outro)}</p>` : ""}
+      `
+    ),
+  };
 }
 
 function simpleEmailHtml(heading, bodyHtml) {
@@ -194,12 +249,253 @@ export function visitorCheckedOutTemplate({
   };
 }
 
+/**
+ * Acknowledgement sent to the resident when they raise a new ticket (Open).
+ */
+export function ticketCreatedResidentTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  description,
+}) {
+  const code = shortTicketCode(ticketId);
+  return buildTicketTemplate({
+    recipientName: name,
+    heading: "Maintenance Ticket Logged",
+    subject: `Ticket Logged (${code}) — ${title}`,
+    intro: "Your maintenance request has been logged and sent to the society admin:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Status", "Open"],
+      ["Description", description],
+    ],
+  });
+}
+
+/**
+ * Alert sent to the admin when a resident creates a new ticket (Open).
+ */
+export function ticketCreatedAdminTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  description,
+  residentName,
+  residentEmail,
+}) {
+  const code = shortTicketCode(ticketId);
+  const residentLabel = residentEmail
+    ? `${residentName || "Resident"} (${residentEmail})`
+    : residentName || "Resident";
+
+  return buildTicketTemplate({
+    recipientName: name || "Admin",
+    heading: "New Maintenance Ticket Raised",
+    subject: `New Ticket (${code}) — ${title} (Flat ${flatNumber || "—"})`,
+    intro: "A resident has raised a new maintenance ticket for assignment:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Raised By", residentLabel],
+      ["Status", "Open"],
+      ["Description", description],
+    ],
+  });
+}
+
+/**
+ * Assignment notice sent to the assigned technician (Assigned).
+ */
+export function ticketAssignedWorkerTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  description,
+  residentName,
+  residentEmail,
+  note,
+  issuedBy,
+}) {
+  const code = shortTicketCode(ticketId);
+  const residentLabel = residentEmail
+    ? `${residentName || "Resident"} (${residentEmail})`
+    : residentName || "Resident";
+
+  return buildTicketTemplate({
+    recipientName: name || "Technician",
+    heading: "Ticket Assigned to You",
+    subject: `Ticket Assigned (${code}) — ${title}`,
+    intro: "You have been assigned a maintenance ticket:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Resident", residentLabel],
+      ["Status", "Assigned"],
+      ["Description", description],
+      ["Admin Note", note],
+      ["Issued By", formatActorLabel(issuedBy)],
+    ],
+  });
+}
+
+/**
+ * Assignment notification sent to the resident with assigned technician details.
+ */
+export function ticketAssignedResidentTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  workerName,
+  workerPhone,
+  workerEmail,
+  note,
+  issuedBy,
+}) {
+  const code = shortTicketCode(ticketId);
+  return buildTicketTemplate({
+    recipientName: name,
+    heading: "Technician Assigned to Your Ticket",
+    subject: `Technician Assigned (${code}) — ${title}`,
+    intro: "A technician has been assigned to your maintenance ticket:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Status", "Assigned"],
+      ["Technician Name", workerName || "—"],
+      ["Technician Phone", workerPhone || "Not provided"],
+      ["Technician Email", workerEmail || "—"],
+      ["Note", note],
+      ["Assigned By", formatActorLabel(issuedBy)],
+    ],
+  });
+}
+
+/**
+ * Sent to the resident and assigning admin when work starts (In Progress).
+ */
+export function ticketInProgressTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  workerName,
+  note,
+  updatedBy,
+}) {
+  const code = shortTicketCode(ticketId);
+  return buildTicketTemplate({
+    recipientName: name,
+    heading: "Repair Work Started",
+    subject: `Work In Progress (${code}) — ${title}`,
+    intro: "Repair work has started on the maintenance ticket:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Status", "In Progress"],
+      ["Technician", workerName || "—"],
+      ["Updated By", formatActorLabel(updatedBy)],
+      ["Note", note],
+    ],
+  });
+}
+
+/**
+ * Sent to the resident and assigning admin when the fix is completed (Resolved).
+ */
+export function ticketResolvedTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  workerName,
+  note,
+  isResidentRecipient = false,
+}) {
+  const code = shortTicketCode(ticketId);
+  return buildTicketTemplate({
+    recipientName: name,
+    heading: "Maintenance Fix Completed",
+    subject: `Fix Completed (${code}) — ${title}`,
+    intro: "The maintenance repair has been marked as Resolved:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Status", "Resolved"],
+      ["Completed By", workerName || "—"],
+      ["Resolution Note", note],
+    ],
+    outro: isResidentRecipient
+      ? "Please inspect the work and click Verify Fix in your Nivas portal to close this ticket."
+      : "",
+  });
+}
+
+/**
+ * Sent to the assigning admin and assigned technician once the resident verifies the fix.
+ */
+export function ticketVerifiedTemplate({
+  name,
+  ticketId,
+  title,
+  category,
+  flatNumber,
+  residentName,
+  note,
+}) {
+  const code = shortTicketCode(ticketId);
+  return buildTicketTemplate({
+    recipientName: name,
+    heading: "Ticket Verified & Closed",
+    subject: `Ticket Verified (${code}) — ${title}`,
+    intro: "The resident has verified the repair and closed the maintenance ticket:",
+    rows: [
+      ["Ticket ID", code],
+      ["Title", title],
+      ["Category", category],
+      ["Flat", flatNumber || "—"],
+      ["Status", "Verified"],
+      ["Verified By", residentName || "Resident"],
+      ["Note", note],
+    ],
+  });
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
   visitorPassCreated: visitorPassCreatedTemplate,
   visitorCheckedIn: visitorCheckedInTemplate,
   visitorCheckedOut: visitorCheckedOutTemplate,
+  ticketCreatedResident: ticketCreatedResidentTemplate,
+  ticketCreatedAdmin: ticketCreatedAdminTemplate,
+  ticketAssignedWorker: ticketAssignedWorkerTemplate,
+  ticketAssignedResident: ticketAssignedResidentTemplate,
+  ticketInProgress: ticketInProgressTemplate,
+  ticketResolved: ticketResolvedTemplate,
+  ticketVerified: ticketVerifiedTemplate,
 });
 
 export default mailTemplates;

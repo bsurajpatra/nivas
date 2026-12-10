@@ -13,6 +13,13 @@ export const MAIL_EVENTS = Object.freeze({
   VISITOR_PASS_CREATED: "mail:visitorPassCreated",
   VISITOR_CHECKED_IN: "mail:visitorCheckedIn",
   VISITOR_CHECKED_OUT: "mail:visitorCheckedOut",
+  TICKET_CREATED_RESIDENT: "mail:ticketCreatedResident",
+  TICKET_CREATED_ADMIN: "mail:ticketCreatedAdmin",
+  TICKET_ASSIGNED_WORKER: "mail:ticketAssignedWorker",
+  TICKET_ASSIGNED_RESIDENT: "mail:ticketAssignedResident",
+  TICKET_IN_PROGRESS: "mail:ticketInProgress",
+  TICKET_RESOLVED: "mail:ticketResolved",
+  TICKET_VERIFIED: "mail:ticketVerified",
 });
 
 const mailTransporter = nodemailer.createTransport({
@@ -109,11 +116,96 @@ const MAIL_BUILDERS = Object.freeze({
       checkOutAt,
     });
   },
+  [MAIL_EVENTS.TICKET_CREATED_RESIDENT]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketCreatedResident mail event."
+      );
+    }
+    return mailTemplates.ticketCreatedResident(payload);
+  },
+  [MAIL_EVENTS.TICKET_CREATED_ADMIN]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketCreatedAdmin mail event."
+      );
+    }
+    return mailTemplates.ticketCreatedAdmin(payload);
+  },
+  [MAIL_EVENTS.TICKET_ASSIGNED_WORKER]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketAssignedWorker mail event."
+      );
+    }
+    return mailTemplates.ticketAssignedWorker(payload);
+  },
+  [MAIL_EVENTS.TICKET_ASSIGNED_RESIDENT]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketAssignedResident mail event."
+      );
+    }
+    return mailTemplates.ticketAssignedResident(payload);
+  },
+  [MAIL_EVENTS.TICKET_IN_PROGRESS]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketInProgress mail event."
+      );
+    }
+    return mailTemplates.ticketInProgress(payload);
+  },
+  [MAIL_EVENTS.TICKET_RESOLVED]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketResolved mail event."
+      );
+    }
+    return mailTemplates.ticketResolved(payload);
+  },
+  [MAIL_EVENTS.TICKET_VERIFIED]: (payload) => {
+    if (!payload?.ticketId || !payload?.title) {
+      throw new Error(
+        "ticketId and title are required for ticketVerified mail event."
+      );
+    }
+    return mailTemplates.ticketVerified(payload);
+  },
 });
 
 export const mailBus = new EventEmitter();
 
 let listenersRegistered = false;
+
+function extractMailAddress(rawFrom) {
+  const match = String(rawFrom || "").match(/<([^>]+)>/);
+  return (match ? match[1] : String(rawFrom || "")).trim();
+}
+
+/**
+ * Keeps the verified MAIL_FROM no-reply address from .env for every outgoing mail
+ * while dynamically setting the From display name to "<Actor Name> (<role>)"
+ * when a user action triggers the event (or env.mailFrom for system emails).
+ */
+function resolveSenderHeaders(payload) {
+  const actor = payload?.issuedBy || payload?.updatedBy;
+  const baseAddress = extractMailAddress(env.mailFrom);
+
+  if (actor?.name || actor?.role) {
+    const roleTag = actor.role ? ` (${actor.role})` : "";
+    const displayName = actor.name
+      ? `${actor.name}${roleTag}`
+      : `Nivas${roleTag}`;
+    return {
+      from: { name: displayName, address: baseAddress },
+    };
+  }
+
+  return {
+    from: env.mailFrom,
+  };
+}
 
 /**
  * Registers one Nodemailer dispatch listener per registered MAIL_EVENTS key.
@@ -126,8 +218,10 @@ export function registerMailListeners() {
     mailBus.on(eventName, async (payload) => {
       try {
         const { subject, text, html } = buildMessage(payload);
+        const senderHeaders = resolveSenderHeaders(payload);
+
         await mailTransporter.sendMail({
-          from: env.mailFrom,
+          ...senderHeaders,
           to: payload.to,
           subject,
           text,
