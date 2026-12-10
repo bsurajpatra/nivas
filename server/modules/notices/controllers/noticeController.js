@@ -224,10 +224,11 @@ export async function updateNoticeVisibility(req, res, next) {
  */
 export async function markNoticeAsRead(req, res, next) {
   try {
+    // Do not bump updatedAt when a user merely marks a notice as read.
     const notice = await Notice.findByIdAndUpdate(
       req.params.id,
       { $addToSet: { readBy: req.user.id } },
-      { returnDocument: "after" }
+      { returnDocument: "after", timestamps: false }
     ).populate("createdBy", "name role");
 
     if (!notice) {

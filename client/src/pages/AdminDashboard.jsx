@@ -25,6 +25,7 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { sortNoticesByRecent, sortTicketsByRecent } from "../utils/sortByRecent";
 
 const AMENITY_AUDIENCE_OPTIONS = [
   { value: "all_residents", label: "All Residents" },
@@ -379,7 +380,7 @@ export default function AdminDashboard() {
                 <p className="text-sm text-[#5A6872]">No tickets available.</p>
               ) : (
                 <div className="space-y-3">
-                  {tickets.map((ticket) => (
+                  {sortTicketsByRecent(tickets).map((ticket) => (
                     <div
                       key={ticket._id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
@@ -729,7 +730,7 @@ export default function AdminDashboard() {
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {notices.map((notice) => (
+                    {sortNoticesByRecent(notices).map((notice) => (
                       <article
                         key={notice._id}
                         className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"

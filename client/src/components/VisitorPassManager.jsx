@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import apiClient from "../api/client";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
+import { sortPassesByRecent } from "../utils/sortByRecent";
 import StatusBadge from "./StatusBadge";
 
 export default function VisitorPassManager({
@@ -20,7 +21,11 @@ export default function VisitorPassManager({
   const [lookedUpPass, setLookedUpPass] = useState(null);
   const [lookingUp, setLookingUp] = useState(false);
 
-  const activeVisitors = passes.filter((p) => p.status === "Checked In");
+  const activeVisitors = sortPassesByRecent(
+    passes.filter((p) => p.status === "Checked In"),
+    { preferCheckIn: true }
+  );
+  const orderedPasses = sortPassesByRecent(passes);
 
   const handleLookupPass = async (event) => {
     event.preventDefault();
@@ -90,11 +95,11 @@ export default function VisitorPassManager({
         <h2 className="mb-4 text-base font-bold text-[#18222B]">
           All Visitor Passes ({passes.length})
         </h2>
-        {passes.length === 0 ? (
+        {orderedPasses.length === 0 ? (
           <p className="text-sm text-[#5A6872]">No visitor passes found.</p>
         ) : (
           <VisitorPassTable
-            passes={passes}
+            passes={orderedPasses}
             onVerifyPass={handleVerifyPass}
             showCheckOut
           />

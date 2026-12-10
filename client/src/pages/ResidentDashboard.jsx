@@ -27,6 +27,7 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { sortPassesByRecent, sortTicketsByRecent } from "../utils/sortByRecent";
 
 const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service", "Other"];
 
@@ -472,7 +473,7 @@ export default function ResidentDashboard() {
                 </p>
               ) : (
                 <div className="grid gap-4 md:grid-cols-2">
-                  {tickets.map((ticket) => (
+                  {sortTicketsByRecent(tickets).map((ticket) => (
                     <div
                       key={ticket._id}
                       className="flex flex-col justify-between rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
@@ -586,7 +587,7 @@ export default function ResidentDashboard() {
                   </p>
                 ) : (
                   <div className="grid gap-3 sm:grid-cols-2">
-                    {passes.map((pass) => (
+                    {sortPassesByRecent(passes).map((pass) => (
                       <div
                         key={pass._id}
                         className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"

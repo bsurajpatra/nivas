@@ -31,7 +31,20 @@ export async function listTickets(req, res, next) {
       .populate("flatId", "block flatNumber")
       .populate("createdBy", "name email")
       .populate("assignedTo", "name email")
-      .sort({ createdAt: -1 });
+      .sort({ updatedAt: -1, createdAt: -1 });
+
+    // Order by most recent activity (updatedAt, latest timeline event, or createdAt) descending.
+    const latestTicketActivityMs = (ticket) => {
+      const timelineTimes = Array.isArray(ticket.timeline)
+        ? ticket.timeline.map((entry) => new Date(entry.timestamp || 0).getTime())
+        : [];
+      return Math.max(
+        new Date(ticket.updatedAt || 0).getTime(),
+        new Date(ticket.createdAt || 0).getTime(),
+        ...timelineTimes
+      );
+    };
+    tickets.sort((a, b) => latestTicketActivityMs(b) - latestTicketActivityMs(a));
 
     return res.status(200).json({ success: true, tickets });
   } catch (err) {

@@ -103,7 +103,17 @@ export async function listVisitorPasses(req, res, next) {
 
     const passes = await VisitorPass.find(filter)
       .populate("flatId", "block flatNumber")
-      .sort({ createdAt: -1 });
+      .sort({ updatedAt: -1, createdAt: -1 });
+
+    // Order by most recent gate activity (checkOutAt, checkInAt, updatedAt, createdAt) descending.
+    const latestPassActivityMs = (pass) =>
+      Math.max(
+        new Date(pass.checkOutAt || 0).getTime(),
+        new Date(pass.checkInAt || 0).getTime(),
+        new Date(pass.updatedAt || 0).getTime(),
+        new Date(pass.createdAt || 0).getTime()
+      );
+    passes.sort((a, b) => latestPassActivityMs(b) - latestPassActivityMs(a));
 
     return res.status(200).json({ success: true, passes });
   } catch (err) {

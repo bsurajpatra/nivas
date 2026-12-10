@@ -11,6 +11,7 @@ import {
   extractErrorMessage,
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
+import { sortNoticesByRecent } from "../utils/sortByRecent";
 import FeedbackBanner from "./FeedbackBanner";
 import StatusBadge from "./StatusBadge";
 
@@ -26,6 +27,7 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
   const [selectedNotice, setSelectedNotice] = useState(null);
   const [markingId, setMarkingId] = useState(null);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
+  const orderedNotices = sortNoticesByRecent(notices);
 
   // Close the notice detail modal on Escape key press.
   useEffect(() => {
@@ -131,7 +133,7 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2DBD0] bg-white">
-              {notices.map((notice) => {
+              {orderedNotices.map((notice) => {
                 const isRead = checkIsRead(notice);
                 return (
                   <tr

@@ -8,6 +8,7 @@ import { CheckCircle2, Eye, Play, Upload, Wrench, X } from "lucide-react";
 import apiClient from "../api/client";
 import { env } from "../config/env";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
+import { sortTicketsByRecent } from "../utils/sortByRecent";
 import StatusBadge from "./StatusBadge";
 import TicketModal from "./TicketModal";
 
@@ -28,11 +29,11 @@ export default function TechnicianTicketQueue({
   const [resolvedImage, setResolvedImage] = useState(null);
   const [submittingFix, setSubmittingFix] = useState(false);
 
-  const activeTickets = tickets.filter((t) =>
-    ["Assigned", "In Progress"].includes(t.status)
+  const activeTickets = sortTicketsByRecent(
+    tickets.filter((t) => ["Assigned", "In Progress"].includes(t.status))
   );
-  const completedTickets = tickets.filter((t) =>
-    ["Resolved", "Verified"].includes(t.status)
+  const completedTickets = sortTicketsByRecent(
+    tickets.filter((t) => ["Resolved", "Verified"].includes(t.status))
   );
 
   const displayedTickets = mode === "queue" ? activeTickets : completedTickets;
