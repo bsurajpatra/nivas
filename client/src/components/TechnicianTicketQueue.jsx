@@ -6,12 +6,12 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Eye, Play, Upload, Wrench, X } from "lucide-react";
 import apiClient from "../api/client";
-import { env } from "../config/env";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
 import { useServerFeed } from "../hooks/useServerFeed";
 import DottedLoader from "./DottedLoader";
 import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
+import TicketDetailsModal from "./TicketDetailsModal";
 import TicketModal from "./TicketModal";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -69,20 +69,17 @@ export default function TechnicianTicketQueue({
       ? `Active Queue (${activeQueueCount})`
       : "Completed History";
 
-  // Close the Complete Fix or Image Preview modal on Escape key press.
+  // Close the Complete Fix modal on Escape key press.
   useEffect(() => {
-    if (!resolvingTicket && !previewTicket) return undefined;
+    if (!resolvingTicket) return undefined;
     const handleKeyDown = (event) => {
-      if (event.key !== "Escape") return;
-      if (previewTicket) {
-        setPreviewTicket(null);
-        return;
+      if (event.key === "Escape") {
+        setResolvingTicket(null);
       }
-      setResolvingTicket(null);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [resolvingTicket, previewTicket]);
+  }, [resolvingTicket]);
 
   const openResolveModal = (ticket) => {
     setResolvingTicket(ticket);
@@ -469,100 +466,10 @@ export default function TechnicianTicketQueue({
         onClose={() => setSelectedTicket(null)}
       />
 
-      {/* Ticket Description & Images Modal */}
-      {previewTicket && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="ticket-image-preview-title"
-          onClick={() => setPreviewTicket(null)}
-        >
-          <div
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-6 shadow-xl"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div>
-                <h3
-                  id="ticket-image-preview-title"
-                  className="text-base font-bold text-[#18222B]"
-                >
-                  {previewTicket.title}
-                </h3>
-                <p className="text-xs text-[#5A6872]">
-                  {previewTicket._id
-                    ? `#${String(previewTicket._id).slice(-6).toUpperCase()} • `
-                    : ""}
-                  Flat {previewTicket.flatId?.flatNumber || "—"} •{" "}
-                  {previewTicket.category}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewTicket(null)}
-                aria-label="Close ticket details"
-                className="rounded-lg p-1.5 text-[#5A6872] hover:bg-[#F1ECE4]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="mb-4 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4">
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                Description
-              </p>
-              <p className="whitespace-pre-wrap text-sm text-[#18222B]">
-                {previewTicket.description || "No description provided."}
-              </p>
-            </div>
-
-            {previewTicket.issueImageUrl || previewTicket.resolvedImageUrl ? (
-              <div
-                className={`grid gap-4 ${
-                  previewTicket.issueImageUrl && previewTicket.resolvedImageUrl
-                    ? "sm:grid-cols-2"
-                    : ""
-                }`}
-              >
-                {previewTicket.issueImageUrl && (
-                  <div>
-                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                      Reported Issue Photo
-                    </p>
-                    <img
-                      src={`${env.apiBaseUrl}${previewTicket.issueImageUrl}`}
-                      alt={`Issue for ${previewTicket.title}`}
-                      className="max-h-[65vh] w-full rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] object-contain"
-                    />
-                  </div>
-                )}
-
-                {previewTicket.resolvedImageUrl && (
-                  <div>
-                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#15803D]">
-                      Resolution Photo
-                    </p>
-                    <img
-                      src={`${env.apiBaseUrl}${previewTicket.resolvedImageUrl}`}
-                      alt={`Resolution for ${previewTicket.title}`}
-                      className="max-h-[65vh] w-full rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] object-contain"
-                    />
-                  </div>
-                )}
-              </div>
-            ) : (
-              <p className="text-xs text-[#5A6872]">
-                No photos uploaded for this ticket.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      <TicketDetailsModal
+        ticket={previewTicket}
+        onClose={() => setPreviewTicket(null)}
+      />
     </>
   );
 }

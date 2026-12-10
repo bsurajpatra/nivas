@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Calendar,
+  CheckCircle2,
+  Eye,
   Plus,
   Receipt,
   ShieldCheck,
@@ -21,17 +23,16 @@ import SearchBar from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
 import SlotGrid, { DEFAULT_TIME_SLOTS } from "../components/SlotGrid";
 import StatusBadge from "../components/StatusBadge";
+import TicketDetailsModal from "../components/TicketDetailsModal";
 import TicketModal from "../components/TicketModal";
 import VisitorPassModal from "../components/VisitorPassModal";
 import apiClient from "../api/client";
-import { env } from "../config/env";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useServerFeed } from "../hooks/useServerFeed";
-import { sortTicketsByRecent } from "../utils/sortByRecent";
 
 export default function ResidentDashboard() {
   const [activeTab, setActiveTab] = useState("bookings");
@@ -48,9 +49,11 @@ export default function ResidentDashboard() {
   );
   const [selectedSlot, setSelectedSlot] = useState(null);
 
-  const [tickets, setTickets] = useState([]);
+  const [openTicketsCount, setOpenTicketsCount] = useState(0);
+  const [ticketSearch, setTicketSearch] = useState("");
   const [modalMode, setModalMode] = useState("create");
   const [selectedTicket, setSelectedTicket] = useState(null);
+  const [previewTicket, setPreviewTicket] = useState(null);
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
 
   const [visitorSearch, setVisitorSearch] = useState("");
@@ -59,6 +62,21 @@ export default function ResidentDashboard() {
   const [dues, setDues] = useState([]);
   const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
+
+  const residentTicketsFeed = useServerFeed({
+    endpoint: "/tickets",
+    itemsKey: "tickets",
+    search: ticketSearch,
+    pageSize: 5,
+    enabled: activeTab === "tickets",
+    errorMessage: "Unable to load maintenance tickets.",
+    onError: (message) => setFeedback({ type: "error", message }),
+    onCountsChange: (nextCounts) => {
+      if (typeof nextCounts?.unverifiedCount === "number") {
+        setOpenTicketsCount(nextCounts.unverifiedCount);
+      }
+    },
+  });
 
   const residentPassesFeed = useServerFeed({
     endpoint: "/visitors",
@@ -71,7 +89,6 @@ export default function ResidentDashboard() {
     onError: (message) => setFeedback({ type: "error", message }),
   });
 
-  const openTicketsCount = tickets.filter((t) => t.status !== "Verified").length;
   const unpaidDuesCount = dues.filter(
     (item) => String(item.status).toLowerCase() !== "paid"
   ).length;
@@ -117,7 +134,7 @@ export default function ResidentDashboard() {
       ] = await Promise.allSettled([
         apiClient.get("/bookings/amenities"),
         apiClient.get("/bookings"),
-        apiClient.get("/tickets"),
+        apiClient.get("/tickets", { params: { page: 1, limit: 1 } }),
         apiClient.get("/dues"),
         apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
       ]);
@@ -135,7 +152,7 @@ export default function ResidentDashboard() {
         setBookings(bookingsRes.value.data?.bookings || []);
       }
       if (ticketsRes.status === "fulfilled") {
-        setTickets(ticketsRes.value.data?.tickets || []);
+        setOpenTicketsCount(ticketsRes.value.data?.counts?.unverifiedCount || 0);
       }
       if (duesRes.status === "fulfilled") {
         setDues(duesRes.value.data?.dues || []);
@@ -241,7 +258,7 @@ export default function ResidentDashboard() {
   const handleCreateTicket = async (formData) => {
     await apiClient.post("/tickets", formData);
     setFeedback({ type: "success", message: "Maintenance ticket submitted." });
-    loadDashboardData();
+    residentTicketsFeed.refresh();
   };
 
   const handleVerifyFix = async (ticketId) => {
@@ -255,7 +272,7 @@ export default function ResidentDashboard() {
         type: "success",
         message: "Fix verified and ticket closed.",
       });
-      loadDashboardData();
+      residentTicketsFeed.refresh();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -434,85 +451,182 @@ export default function ResidentDashboard() {
 
           {activeTab === "tickets" && (
             <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <h2 className="text-base font-bold text-[#18222B]">
                   Maintenance Tickets
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalMode("create");
-                    setSelectedTicket(null);
-                    setIsTicketModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white"
-                  style={{ backgroundColor: "var(--brand-primary)" }}
-                >
-                  <Plus className="h-4 w-4" />
-                  New Ticket
-                </button>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <SearchBar
+                    value={ticketSearch}
+                    onChange={setTicketSearch}
+                    placeholder="Search ID, title, category, status..."
+                    ariaLabel="Search maintenance tickets"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalMode("create");
+                      setSelectedTicket(null);
+                      setIsTicketModalOpen(true);
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                    style={{ backgroundColor: "var(--brand-primary)" }}
+                  >
+                    <Plus className="h-4 w-4" />
+                    New Ticket
+                  </button>
+                </div>
               </div>
 
-              {tickets.length === 0 ? (
+              {residentTicketsFeed.isInitialLoading &&
+              residentTicketsFeed.items.length === 0 ? (
+                <DottedLoader label="Loading maintenance tickets..." />
+              ) : residentTicketsFeed.items.length === 0 ? (
                 <p className="text-sm text-[#5A6872]">
-                  No maintenance tickets raised yet.
+                  {residentTicketsFeed.hasActiveSearch
+                    ? "No tickets match your search."
+                    : "No maintenance tickets raised yet."}
                 </p>
               ) : (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {sortTicketsByRecent(tickets).map((ticket) => (
-                    <div
-                      key={ticket._id}
-                      className="flex flex-col justify-between rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-semibold text-[#18222B]">
-                            {ticket.title}
-                          </h3>
-                          <StatusBadge status={ticket.status} />
-                        </div>
-                        <p className="mt-1 text-xs font-medium text-[#5A6872]">
-                          {ticket.category}
-                        </p>
-                        <p className="mt-2 line-clamp-2 text-sm text-[#5A6872]">
-                          {ticket.description}
-                        </p>
-                        {ticket.issueImageUrl && (
-                          <img
-                            src={`${env.apiBaseUrl}${ticket.issueImageUrl}`}
-                            alt={ticket.title}
-                            className="mt-3 h-32 w-full rounded-lg border border-[#E2DBD0] object-cover"
-                          />
-                        )}
-                      </div>
-
-                      <div className="mt-4 flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalMode("inspect");
-                            setSelectedTicket(ticket);
-                            setIsTicketModalOpen(true);
-                          }}
-                          className="text-xs font-semibold text-[#1E3A4C] hover:underline"
-                        >
-                          Inspect Timeline
-                        </button>
-
-                        {ticket.status === "Resolved" && (
-                          <button
-                            type="button"
-                            onClick={() => handleVerifyFix(ticket._id)}
-                            className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
-                            style={{ backgroundColor: "var(--brand-secondary)" }}
+                <>
+                  <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+                    <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+                      <thead className="bg-[#FAF8F4]">
+                        <tr>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
                           >
-                            Verify Fix
-                          </button>
-                        )}
-                      </div>
+                            Ticket ID
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Title
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Category
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Details
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Status
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Updated
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Actions
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                        {residentTicketsFeed.items.map((ticket) => (
+                          <tr
+                            key={ticket._id}
+                            className="transition hover:bg-[#FAF8F4]/75"
+                          >
+                            <td
+                              className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#1E3A4C]"
+                              title={ticket._id}
+                            >
+                              {ticket._id
+                                ? `#${String(ticket._id).slice(-6).toUpperCase()}`
+                                : "—"}
+                            </td>
+                            <td className="max-w-xs px-4 py-3 font-semibold text-[#18222B]">
+                              {ticket.title}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#5A6872]">
+                              {ticket.category}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              {ticket.description ||
+                              ticket.issueImageUrl ||
+                              ticket.resolvedImageUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewTicket(ticket)}
+                                  aria-label={`View description and images for ${ticket.title}`}
+                                  title="View description & images"
+                                  className="inline-flex items-center justify-center rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] p-2 text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
+                                >
+                                  <Eye className="h-4 w-4" />
+                                </button>
+                              ) : (
+                                <span className="text-xs text-[#5A6872]">—</span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <StatusBadge status={ticket.status} />
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                              {ticket.updatedAt || ticket.createdAt
+                                ? new Date(
+                                    ticket.updatedAt || ticket.createdAt
+                                  ).toLocaleString()
+                                : "—"}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                              <div className="inline-flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalMode("inspect");
+                                    setSelectedTicket(ticket);
+                                    setIsTicketModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  <span>View Timeline</span>
+                                </button>
+
+                                {ticket.status === "Resolved" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVerifyFix(ticket._id)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
+                                    style={{
+                                      backgroundColor: "var(--brand-secondary)",
+                                    }}
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    <span>Verify Fix</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {(residentTicketsFeed.hasMore ||
+                    residentTicketsFeed.isLoadingMore) && (
+                    <div ref={residentTicketsFeed.sentinelRef}>
+                      <DottedLoader />
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
             </section>
           )}
@@ -705,6 +819,11 @@ export default function ResidentDashboard() {
         onClose={() => setIsTicketModalOpen(false)}
         onSubmitCreate={handleCreateTicket}
         onVerifyFix={handleVerifyFix}
+      />
+
+      <TicketDetailsModal
+        ticket={previewTicket}
+        onClose={() => setPreviewTicket(null)}
       />
 
       <VisitorPassModal

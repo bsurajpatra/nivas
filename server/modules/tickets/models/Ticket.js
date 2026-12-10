@@ -12,6 +12,7 @@ export const TICKET_CATEGORIES = Object.freeze([
   "Electrical",
   "Carpentry",
   "Common Area",
+  "Other",
 ]);
 
 export const TICKET_STATUSES = Object.freeze([

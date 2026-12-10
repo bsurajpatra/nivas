@@ -66,17 +66,19 @@ export async function listTickets(req, res, next) {
     const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
 
     // Role-scoped counts remain accurate even when only one paginated slice is returned.
-    const [activeCount, completedCount, openCount] = await Promise.all([
-      Ticket.countDocuments({
-        ...baseMatch,
-        status: { $in: ["Assigned", "In Progress"] },
-      }),
-      Ticket.countDocuments({
-        ...baseMatch,
-        status: { $in: ["Resolved", "Verified"] },
-      }),
-      Ticket.countDocuments({ ...baseMatch, status: "Open" }),
-    ]);
+    const [activeCount, completedCount, openCount, unverifiedCount] =
+      await Promise.all([
+        Ticket.countDocuments({
+          ...baseMatch,
+          status: { $in: ["Assigned", "In Progress"] },
+        }),
+        Ticket.countDocuments({
+          ...baseMatch,
+          status: { $in: ["Resolved", "Verified"] },
+        }),
+        Ticket.countDocuments({ ...baseMatch, status: "Open" }),
+        Ticket.countDocuments({ ...baseMatch, status: { $ne: "Verified" } }),
+      ]);
 
     const scopedMatch = { ...baseMatch };
     if (scope === "queue") {
@@ -181,7 +183,7 @@ export async function listTickets(req, res, next) {
     return res.status(200).json({
       success: true,
       tickets,
-      counts: { activeCount, completedCount, openCount },
+      counts: { activeCount, completedCount, openCount, unverifiedCount },
       pagination,
     });
   } catch (err) {

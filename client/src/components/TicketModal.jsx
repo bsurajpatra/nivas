@@ -20,7 +20,13 @@ import {
 import FeedbackBanner from "./FeedbackBanner";
 import StatusBadge from "./StatusBadge";
 
-const CATEGORIES = ["Plumbing", "Electrical", "Carpentry", "Common Area"];
+const CATEGORIES = [
+  "Plumbing",
+  "Electrical",
+  "Carpentry",
+  "Common Area",
+  "Other",
+];
 const TICKET_WORKFLOW_STAGES = [
   { status: "Open", actorHint: "Resident" },
   { status: "Assigned", actorHint: "Admin" },
