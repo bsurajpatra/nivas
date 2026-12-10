@@ -8,6 +8,7 @@ import { Search, ShieldCheck } from "lucide-react";
 import apiClient from "../api/client";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
 import { sortPassesByRecent } from "../utils/sortByRecent";
+import SearchBar, { matchesSearchQuery } from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
 export default function VisitorPassManager({
@@ -18,6 +19,7 @@ export default function VisitorPassManager({
   onClearFeedback,
 }) {
   const [passCode, setPassCode] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
   const [lookedUpPass, setLookedUpPass] = useState(null);
   const [lookingUp, setLookingUp] = useState(false);
 
@@ -26,6 +28,16 @@ export default function VisitorPassManager({
     { preferCheckIn: true }
   );
   const orderedPasses = sortPassesByRecent(passes);
+  const filteredPasses = orderedPasses.filter((pass) =>
+    matchesSearchQuery(historySearch, [
+      pass.visitorName,
+      pass.visitorType,
+      pass.passCode,
+      pass.flatId?.block,
+      pass.flatId?.flatNumber,
+      pass.status,
+    ])
+  );
 
   const handleLookupPass = async (event) => {
     event.preventDefault();
@@ -92,14 +104,30 @@ export default function VisitorPassManager({
   if (mode === "history") {
     return (
       <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-        <h2 className="mb-4 text-base font-bold text-[#18222B]">
-          All Visitor Passes ({passes.length})
-        </h2>
-        {orderedPasses.length === 0 ? (
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-base font-bold text-[#18222B]">
+            All Visitor Passes (
+            {historySearch.trim()
+              ? `${filteredPasses.length} of ${passes.length}`
+              : passes.length}
+            )
+          </h2>
+          <SearchBar
+            value={historySearch}
+            onChange={setHistorySearch}
+            placeholder="Search visitor, flat, code, status..."
+            ariaLabel="Search all visitor passes"
+          />
+        </div>
+        {passes.length === 0 ? (
           <p className="text-sm text-[#5A6872]">No visitor passes found.</p>
+        ) : filteredPasses.length === 0 ? (
+          <p className="text-sm text-[#5A6872]">
+            No visitor passes match your search.
+          </p>
         ) : (
           <VisitorPassTable
-            passes={orderedPasses}
+            passes={filteredPasses}
             onVerifyPass={handleVerifyPass}
             showCheckOut
           />

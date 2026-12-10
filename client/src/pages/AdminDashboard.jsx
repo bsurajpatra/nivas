@@ -16,6 +16,7 @@ import {
 import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import ProfilePanel from "../components/ProfilePanel";
+import SearchBar, { matchesSearchQuery } from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
@@ -66,6 +67,7 @@ export default function AdminDashboard() {
     totalOverdue: 0,
   });
   const [selectedTicket, setSelectedTicket] = useState(null);
+  const [noticeSearch, setNoticeSearch] = useState("");
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   // Dedicated Amenity creation state (including two separate visibility options)
@@ -100,6 +102,15 @@ export default function AdminDashboard() {
   const publishedNoticeCount = notices.filter(
     (n) => n.listingVisibility === "published"
   ).length;
+  const filteredAdminNotices = sortNoticesByRecent(notices).filter((notice) =>
+    matchesSearchQuery(noticeSearch, [
+      notice.title,
+      notice.body,
+      notice.category,
+      notice.audienceVisibility,
+      notice.listingVisibility,
+    ])
+  );
 
   // Separate sidebar items for Overview, Ticket Triage, Amenities, Notices, and Society Dues.
   const navItems = [
@@ -721,16 +732,32 @@ export default function AdminDashboard() {
               </section>
 
               <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5 lg:col-span-2">
-                <h2 className="mb-4 text-base font-bold text-[#18222B]">
-                  Notices Feed & Visibility Controls ({notices.length})
-                </h2>
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <h2 className="text-base font-bold text-[#18222B]">
+                    Notices Feed & Visibility Controls (
+                    {noticeSearch.trim()
+                      ? `${filteredAdminNotices.length} of ${notices.length}`
+                      : notices.length}
+                    )
+                  </h2>
+                  <SearchBar
+                    value={noticeSearch}
+                    onChange={setNoticeSearch}
+                    placeholder="Search notices, category, status..."
+                    ariaLabel="Search admin notices"
+                  />
+                </div>
                 {notices.length === 0 ? (
                   <p className="text-sm text-[#5A6872]">
                     No notices published yet.
                   </p>
+                ) : filteredAdminNotices.length === 0 ? (
+                  <p className="text-sm text-[#5A6872]">
+                    No notices match your search.
+                  </p>
                 ) : (
                   <div className="space-y-3">
-                    {sortNoticesByRecent(notices).map((notice) => (
+                    {filteredAdminNotices.map((notice) => (
                       <article
                         key={notice._id}
                         className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"

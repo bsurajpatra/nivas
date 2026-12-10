@@ -13,6 +13,7 @@ import {
 } from "../hooks/useAutoDismissMessage";
 import { sortNoticesByRecent } from "../utils/sortByRecent";
 import FeedbackBanner from "./FeedbackBanner";
+import SearchBar, { matchesSearchQuery } from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
 const AUDIENCE_LABELS = {
@@ -25,9 +26,19 @@ const AUDIENCE_LABELS = {
 export default function NoticeFeed({ notices = [], onNoticeRead }) {
   const { user } = useAuth();
   const [selectedNotice, setSelectedNotice] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [markingId, setMarkingId] = useState(null);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
   const orderedNotices = sortNoticesByRecent(notices);
+  const filteredNotices = orderedNotices.filter((notice) =>
+    matchesSearchQuery(searchQuery, [
+      notice.title,
+      notice.body,
+      notice.category,
+      AUDIENCE_LABELS[notice.audienceVisibility] || notice.audienceVisibility,
+      notice.createdBy?.name,
+    ])
+  );
 
   // Close the notice detail modal on Escape key press.
   useEffect(() => {
@@ -72,11 +83,21 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
 
   return (
     <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-      <div className="mb-4 flex items-center justify-between gap-2">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
           <Bell className="h-4 w-4 text-[#D96B43]" />
-          Society Notices ({notices.length})
+          Society Notices (
+          {searchQuery.trim()
+            ? `${filteredNotices.length} of ${notices.length}`
+            : notices.length}
+          )
         </h2>
+        <SearchBar
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder="Search notices, category, details..."
+          ariaLabel="Search notices"
+        />
       </div>
 
       <FeedbackBanner
@@ -88,6 +109,10 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
       {notices.length === 0 ? (
         <p className="text-sm text-[#5A6872]">
           No published notices available right now.
+        </p>
+      ) : filteredNotices.length === 0 ? (
+        <p className="text-sm text-[#5A6872]">
+          No notices match your search.
         </p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
@@ -133,7 +158,7 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2DBD0] bg-white">
-              {orderedNotices.map((notice) => {
+              {filteredNotices.map((notice) => {
                 const isRead = checkIsRead(notice);
                 return (
                   <tr

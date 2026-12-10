@@ -9,6 +9,7 @@ import apiClient from "../api/client";
 import { env } from "../config/env";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
 import { sortTicketsByRecent } from "../utils/sortByRecent";
+import SearchBar, { matchesSearchQuery } from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 import TicketModal from "./TicketModal";
 
@@ -28,6 +29,11 @@ export default function TechnicianTicketQueue({
   const [resolutionNote, setResolutionNote] = useState("");
   const [resolvedImage, setResolvedImage] = useState(null);
   const [submittingFix, setSubmittingFix] = useState(false);
+  const [searchByMode, setSearchByMode] = useState({ queue: "", history: "" });
+
+  const activeSearch = searchByMode[mode] || "";
+  const setActiveSearch = (value) =>
+    setSearchByMode((prev) => ({ ...prev, [mode]: value }));
 
   const activeTickets = sortTicketsByRecent(
     tickets.filter((t) => ["Assigned", "In Progress"].includes(t.status))
@@ -36,11 +42,25 @@ export default function TechnicianTicketQueue({
     tickets.filter((t) => ["Resolved", "Verified"].includes(t.status))
   );
 
-  const displayedTickets = mode === "queue" ? activeTickets : completedTickets;
+  const baseTickets = mode === "queue" ? activeTickets : completedTickets;
+  const displayedTickets = baseTickets.filter((ticket) =>
+    matchesSearchQuery(activeSearch, [
+      ticket.title,
+      ticket.description,
+      ticket.category,
+      ticket.status,
+      ticket.flatId?.block,
+      ticket.flatId?.flatNumber,
+      ticket.createdBy?.name,
+    ])
+  );
+  const countLabel = activeSearch.trim()
+    ? `${displayedTickets.length} of ${baseTickets.length}`
+    : `${baseTickets.length}`;
   const headingLabel =
     mode === "queue"
-      ? `Active Queue (${displayedTickets.length})`
-      : `Completed History (${displayedTickets.length})`;
+      ? `Active Queue (${countLabel})`
+      : `Completed History (${countLabel})`;
 
   // Close the Complete Fix or Image Preview modal on Escape key press.
   useEffect(() => {
@@ -147,20 +167,40 @@ export default function TechnicianTicketQueue({
   return (
     <>
       <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-        <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-          {mode === "queue" ? (
-            <Wrench className="h-4 w-4 text-[#D96B43]" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4 text-[#D96B43]" />
-          )}
-          {headingLabel}
-        </h2>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+            {mode === "queue" ? (
+              <Wrench className="h-4 w-4 text-[#D96B43]" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-[#D96B43]" />
+            )}
+            {headingLabel}
+          </h2>
+          <SearchBar
+            value={activeSearch}
+            onChange={setActiveSearch}
+            placeholder={
+              mode === "queue"
+                ? "Search active queue, flat, status..."
+                : "Search completed history, flat, status..."
+            }
+            ariaLabel={
+              mode === "queue"
+                ? "Search active ticket queue"
+                : "Search completed ticket history"
+            }
+          />
+        </div>
 
-        {displayedTickets.length === 0 ? (
+        {baseTickets.length === 0 ? (
           <p className="text-sm text-[#5A6872]">
             {mode === "queue"
               ? "No active tickets currently assigned to you."
               : "No completed repairs recorded yet."}
+          </p>
+        ) : displayedTickets.length === 0 ? (
+          <p className="text-sm text-[#5A6872]">
+            No tickets match your search.
           </p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
