@@ -10,6 +10,9 @@ import { mailTemplates } from "./mailTemplates.js";
 
 export const MAIL_EVENTS = Object.freeze({
   FORGOT_PASSWORD: "mail:forgotPassword",
+  VISITOR_PASS_CREATED: "mail:visitorPassCreated",
+  VISITOR_CHECKED_IN: "mail:visitorCheckedIn",
+  VISITOR_CHECKED_OUT: "mail:visitorCheckedOut",
 });
 
 const mailTransporter = nodemailer.createTransport({
@@ -36,6 +39,74 @@ const MAIL_BUILDERS = Object.freeze({
       name,
       resetUrl,
       expiryMins: env.resetTokenExpiryMins,
+    });
+  },
+  [MAIL_EVENTS.VISITOR_PASS_CREATED]: ({
+    name,
+    visitorName,
+    visitorType,
+    passCode,
+    flatNumber,
+    validUntil,
+  }) => {
+    if (!visitorName || !passCode) {
+      throw new Error(
+        "visitorName and passCode are required for visitorPassCreated mail event."
+      );
+    }
+    return mailTemplates.visitorPassCreated({
+      name,
+      visitorName,
+      visitorType,
+      passCode,
+      flatNumber,
+      validUntil,
+    });
+  },
+  [MAIL_EVENTS.VISITOR_CHECKED_IN]: ({
+    name,
+    visitorName,
+    visitorType,
+    passCode,
+    flatNumber,
+    checkInAt,
+  }) => {
+    if (!visitorName || !passCode) {
+      throw new Error(
+        "visitorName and passCode are required for visitorCheckedIn mail event."
+      );
+    }
+    return mailTemplates.visitorCheckedIn({
+      name,
+      visitorName,
+      visitorType,
+      passCode,
+      flatNumber,
+      checkInAt,
+    });
+  },
+  [MAIL_EVENTS.VISITOR_CHECKED_OUT]: ({
+    name,
+    visitorName,
+    visitorType,
+    passCode,
+    flatNumber,
+    checkInAt,
+    checkOutAt,
+  }) => {
+    if (!visitorName || !passCode) {
+      throw new Error(
+        "visitorName and passCode are required for visitorCheckedOut mail event."
+      );
+    }
+    return mailTemplates.visitorCheckedOut({
+      name,
+      visitorName,
+      visitorType,
+      passCode,
+      flatNumber,
+      checkInAt,
+      checkOutAt,
     });
   },
 });

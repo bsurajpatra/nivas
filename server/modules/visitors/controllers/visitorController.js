@@ -3,6 +3,8 @@
  * guard check-in / check-out verification: Expected -> Checked In -> Checked Out.
  */
 import crypto from "node:crypto";
+import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
+import User from "../../auth/models/User.js";
 import VisitorPass from "../models/VisitorPass.js";
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -67,6 +69,22 @@ export async function createVisitorPass(req, res, next) {
       validUntil: untilDate,
       status: "Expected",
     });
+
+    const resident = await User.findById(req.user.id)
+      .select("name email")
+      .populate("flatId", "block flatNumber");
+
+    if (resident?.email) {
+      emitMailEvent(MAIL_EVENTS.VISITOR_PASS_CREATED, {
+        to: resident.email,
+        name: resident.name,
+        visitorName: pass.visitorName,
+        visitorType: pass.visitorType,
+        passCode: pass.passCode,
+        flatNumber: resident.flatId?.flatNumber || "",
+        validUntil: pass.validUntil,
+      });
+    }
 
     return res.status(201).json({ success: true, pass });
   } catch (err) {
@@ -148,10 +166,9 @@ export async function verifyVisitorPass(req, res, next) {
       });
     }
 
-    const pass = await VisitorPass.findOne({ passCode }).populate(
-      "flatId",
-      "block flatNumber"
-    );
+    const pass = await VisitorPass.findOne({ passCode })
+      .populate("flatId", "block flatNumber")
+      .populate("createdBy", "name email");
     if (!pass) {
       return res.status(404).json({
         success: false,
@@ -174,6 +191,19 @@ export async function verifyVisitorPass(req, res, next) {
       pass.status = "Checked In";
       pass.checkInAt = now;
       await pass.save();
+
+      if (pass.createdBy?.email) {
+        emitMailEvent(MAIL_EVENTS.VISITOR_CHECKED_IN, {
+          to: pass.createdBy.email,
+          name: pass.createdBy.name,
+          visitorName: pass.visitorName,
+          visitorType: pass.visitorType,
+          passCode: pass.passCode,
+          flatNumber: pass.flatId?.flatNumber || "",
+          checkInAt: pass.checkInAt,
+        });
+      }
+
       return res.status(200).json({
         success: true,
         action: "checked_in",
@@ -185,6 +215,20 @@ export async function verifyVisitorPass(req, res, next) {
       pass.status = "Checked Out";
       pass.checkOutAt = now;
       await pass.save();
+
+      if (pass.createdBy?.email) {
+        emitMailEvent(MAIL_EVENTS.VISITOR_CHECKED_OUT, {
+          to: pass.createdBy.email,
+          name: pass.createdBy.name,
+          visitorName: pass.visitorName,
+          visitorType: pass.visitorType,
+          passCode: pass.passCode,
+          flatNumber: pass.flatId?.flatNumber || "",
+          checkInAt: pass.checkInAt,
+          checkOutAt: pass.checkOutAt,
+        });
+      }
+
       return res.status(200).json({
         success: true,
         action: "checked_out",
