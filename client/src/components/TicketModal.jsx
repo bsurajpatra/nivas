@@ -6,6 +6,11 @@
 import { useState } from "react";
 import { X, Upload, CheckCircle2, Clock } from "lucide-react";
 import { env } from "../config/env";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
+import FeedbackBanner from "./FeedbackBanner";
 import StatusBadge from "./StatusBadge";
 
 const CATEGORIES = ["Plumbing", "Electrical", "Carpentry", "Common Area"];
@@ -24,25 +29,32 @@ export default function TicketModal({
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [description, setDescription] = useState("");
   const [issueImage, setIssueImage] = useState(null);
-  const [error, setError] = useState("");
+  const [errorFeedback, setErrorFeedback, clearErrorFeedback] =
+    useAutoDismissMessage(5000);
   const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
   const handleFileChange = (event) => {
     const file = event.target.files?.[0];
-    setError("");
+    clearErrorFeedback();
     if (!file) {
       setIssueImage(null);
       return;
     }
     if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      setError("Only JPEG, PNG, or WebP images are allowed.");
+      setErrorFeedback({
+        type: "error",
+        message: "Only JPEG, PNG, or WebP images are allowed.",
+      });
       event.target.value = "";
       return;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setError("Image must be 5 MB or smaller.");
+      setErrorFeedback({
+        type: "error",
+        message: "Image must be 5 MB or smaller.",
+      });
       event.target.value = "";
       return;
     }
@@ -51,9 +63,12 @@ export default function TicketModal({
 
   const handleCreateSubmit = async (event) => {
     event.preventDefault();
-    setError("");
+    clearErrorFeedback();
     if (!title.trim() || !description.trim()) {
-      setError("Title and description are required.");
+      setErrorFeedback({
+        type: "error",
+        message: "Title and description are required.",
+      });
       return;
     }
 
@@ -73,7 +88,10 @@ export default function TicketModal({
       setIssueImage(null);
       onClose();
     } catch (err) {
-      setError(err.response?.data?.message || err.message || "Failed to submit ticket.");
+      setErrorFeedback({
+        type: "error",
+        message: extractErrorMessage(err, "Failed to submit ticket."),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -123,17 +141,10 @@ export default function TicketModal({
 
         {mode === "create" ? (
           <form onSubmit={handleCreateSubmit} className="space-y-4">
-            {error && (
-              <div
-                className="rounded-xl px-3.5 py-2.5 text-sm font-medium"
-                style={{
-                  backgroundColor: "var(--status-danger-bg)",
-                  color: "var(--status-danger-fg)",
-                }}
-              >
-                {error}
-              </div>
-            )}
+            <FeedbackBanner
+              feedback={errorFeedback}
+              onDismiss={clearErrorFeedback}
+            />
 
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">

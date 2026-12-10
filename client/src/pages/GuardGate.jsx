@@ -5,12 +5,17 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Bell, ClipboardList, LogIn, ShieldCheck } from "lucide-react";
+import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
 import ProfilePanel from "../components/ProfilePanel";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import apiClient from "../api/client";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 export default function GuardGate() {
@@ -21,7 +26,7 @@ export default function GuardGate() {
   const [passCode, setPassCode] = useState("");
   const [passes, setPasses] = useState([]);
   const [notices, setNotices] = useState([]);
-  const [feedback, setFeedback] = useState({ type: "", message: "" });
+  const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   const activeVisitors = passes.filter((p) => p.status === "Checked In");
 
@@ -56,13 +61,27 @@ export default function GuardGate() {
     if (passesRes.status === "fulfilled") {
       setPasses(passesRes.value.data?.passes || []);
     } else {
-      setFeedback({ type: "error", message: "Unable to load visitor passes." });
+      setFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          passesRes.reason,
+          "Unable to load visitor passes."
+        ),
+      });
     }
 
     if (noticesRes.status === "fulfilled") {
       setNotices(noticesRes.value.data?.notices || []);
+    } else if (passesRes.status === "fulfilled") {
+      setFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          noticesRes.reason,
+          "Unable to load notices."
+        ),
+      });
     }
-  }, []);
+  }, [setFeedback]);
 
   useEffect(() => {
     loadGateData();
@@ -121,24 +140,7 @@ export default function GuardGate() {
         />
 
         <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6">
-          {feedback.message && (
-            <div
-              role="status"
-              className="rounded-xl px-4 py-3 text-sm font-medium"
-              style={{
-                backgroundColor:
-                  feedback.type === "error"
-                    ? "var(--status-danger-bg)"
-                    : "var(--status-success-bg)",
-                color:
-                  feedback.type === "error"
-                    ? "var(--status-danger-fg)"
-                    : "var(--status-success-fg)",
-              }}
-            >
-              {feedback.message}
-            </div>
-          )}
+          <FeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
           {activeSection === "verify" && (
             <div className="space-y-6">

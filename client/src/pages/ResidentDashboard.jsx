@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
+import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
 import ProfilePanel from "../components/ProfilePanel";
@@ -21,6 +22,10 @@ import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
 import apiClient from "../api/client";
 import { env } from "../config/env";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service", "Other"];
@@ -51,7 +56,7 @@ export default function ResidentDashboard() {
 
   const [dues, setDues] = useState([]);
   const [notices, setNotices] = useState([]);
-  const [feedback, setFeedback] = useState({ type: "", message: "" });
+  const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   const openTicketsCount = tickets.filter((t) => t.status !== "Verified").length;
   const unpaidDuesCount = dues.filter(
@@ -130,13 +135,35 @@ export default function ResidentDashboard() {
       if (noticesRes.status === "fulfilled") {
         setNotices(noticesRes.value.data?.notices || []);
       }
-    } catch {
+
+      const firstRejected = [
+        amenitiesRes,
+        bookingsRes,
+        ticketsRes,
+        passesRes,
+        duesRes,
+        noticesRes,
+      ].find((res) => res.status === "rejected");
+
+      if (firstRejected) {
+        setFeedback({
+          type: "error",
+          message: extractErrorMessage(
+            firstRejected.reason,
+            "Some resident portal data failed to load."
+          ),
+        });
+      }
+    } catch (err) {
       setFeedback({
         type: "error",
-        message: "Unable to load resident dashboard data.",
+        message: extractErrorMessage(
+          err,
+          "Unable to load resident dashboard data."
+        ),
       });
     }
-  }, [selectedAmenityId]);
+  }, [selectedAmenityId, setFeedback]);
 
   useEffect(() => {
     loadDashboardData();
@@ -158,8 +185,14 @@ export default function ResidentDashboard() {
         }
         setBookedSlots(data?.bookedStartTimes || []);
       })
-      .catch(() => setBookedSlots([]));
-  }, [selectedAmenityId, selectedDate]);
+      .catch((err) => {
+        setBookedSlots([]);
+        setFeedback({
+          type: "error",
+          message: extractErrorMessage(err, "Unable to load amenity slots."),
+        });
+      });
+  }, [selectedAmenityId, selectedDate, setFeedback]);
 
   const handleBookSlot = async () => {
     if (!selectedAmenityId || !selectedSlot) return;
@@ -199,9 +232,7 @@ export default function ResidentDashboard() {
   };
 
   const handleCreateTicket = async (formData) => {
-    await apiClient.post("/tickets", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
+    await apiClient.post("/tickets", formData);
     setFeedback({ type: "success", message: "Maintenance ticket submitted." });
     loadDashboardData();
   };
@@ -286,24 +317,11 @@ export default function ResidentDashboard() {
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-          {feedback.message && (
-            <div
-              role="status"
-              className="mb-5 rounded-xl px-4 py-3 text-sm font-medium"
-              style={{
-                backgroundColor:
-                  feedback.type === "error"
-                    ? "var(--status-danger-bg)"
-                    : "var(--status-success-bg)",
-                color:
-                  feedback.type === "error"
-                    ? "var(--status-danger-fg)"
-                    : "var(--status-success-fg)",
-              }}
-            >
-              {feedback.message}
-            </div>
-          )}
+          <FeedbackBanner
+            feedback={feedback}
+            onDismiss={clearFeedback}
+            className="mb-5"
+          />
 
           {activeTab === "bookings" && (
             <div className="grid gap-6 lg:grid-cols-3">

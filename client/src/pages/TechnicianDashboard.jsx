@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Bell, CheckCircle2, Play, Upload, Wrench } from "lucide-react";
+import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
 import ProfilePanel from "../components/ProfilePanel";
@@ -13,6 +14,10 @@ import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
 import apiClient from "../api/client";
 import { env } from "../config/env";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 export default function TechnicianDashboard() {
@@ -25,7 +30,7 @@ export default function TechnicianDashboard() {
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState({});
   const [resolvedImages, setResolvedImages] = useState({});
-  const [feedback, setFeedback] = useState({ type: "", message: "" });
+  const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   const activeTickets = tickets.filter((t) =>
     ["Assigned", "In Progress"].includes(t.status)
@@ -72,14 +77,25 @@ export default function TechnicianDashboard() {
     } else {
       setFeedback({
         type: "error",
-        message: "Unable to load assigned tickets.",
+        message: extractErrorMessage(
+          ticketsRes.reason,
+          "Unable to load assigned tickets."
+        ),
       });
     }
 
     if (noticesRes.status === "fulfilled") {
       setNotices(noticesRes.value.data?.notices || []);
+    } else if (ticketsRes.status === "fulfilled") {
+      setFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          noticesRes.reason,
+          "Unable to load notices."
+        ),
+      });
     }
-  }, []);
+  }, [setFeedback]);
 
   useEffect(() => {
     loadData();
@@ -116,9 +132,7 @@ export default function TechnicianDashboard() {
     if (file) formData.append("resolvedImage", file);
 
     try {
-      await apiClient.patch(`/tickets/${ticketId}/status`, formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      await apiClient.patch(`/tickets/${ticketId}/status`, formData);
       setFeedback({ type: "success", message: "Ticket marked as Resolved." });
       loadData();
     } catch (err) {
@@ -152,24 +166,7 @@ export default function TechnicianDashboard() {
         />
 
         <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6">
-          {feedback.message && (
-            <div
-              role="status"
-              className="rounded-xl px-4 py-3 text-sm font-medium"
-              style={{
-                backgroundColor:
-                  feedback.type === "error"
-                    ? "var(--status-danger-bg)"
-                    : "var(--status-success-bg)",
-                color:
-                  feedback.type === "error"
-                    ? "var(--status-danger-fg)"
-                    : "var(--status-success-fg)",
-              }}
-            >
-              {feedback.message}
-            </div>
-          )}
+          <FeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
           {activeSection === "profile" ? (
             <ProfilePanel />

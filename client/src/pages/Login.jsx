@@ -1,13 +1,19 @@
 /**
  * Sign-in page authenticating seeded Resident, Admin, Technician, and Guard accounts
  * against /auth/login, plus an inline Forgot Password flow backed by /auth/forgot-password.
+ * Feedback and error messages automatically dismiss after 5 seconds.
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Lock, Mail, Send } from "lucide-react";
+import FeedbackBanner from "../components/FeedbackBanner";
 import PasswordInput from "../components/PasswordInput";
 import apiClient from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 const ROLE_HOME_ROUTE = {
@@ -26,25 +32,25 @@ export default function Login() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
+  const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
   const [submitting, setSubmitting] = useState(false);
 
   const handleFormSubmit = async (event) => {
     event.preventDefault();
-    setError("");
-    setSuccessMessage("");
+    clearFeedback();
     try {
       setSubmitting(true);
       const user = await login(email.trim(), password);
       const target = ROLE_HOME_ROUTE[user?.role] || "/resident";
       navigate(target, { replace: true });
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          err.message ||
+      setFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          err,
           "Unable to sign in. Check your credentials and backend connection."
-      );
+        ),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -52,10 +58,12 @@ export default function Login() {
 
   const handleForgotSubmit = async (event) => {
     event.preventDefault();
-    setError("");
-    setSuccessMessage("");
+    clearFeedback();
     if (!email.trim()) {
-      setError("Please enter your account email address.");
+      setFeedback({
+        type: "error",
+        message: "Please enter your account email address.",
+      });
       return;
     }
 
@@ -64,16 +72,20 @@ export default function Login() {
       const { data } = await apiClient.post("/auth/forgot-password", {
         email: email.trim(),
       });
-      setSuccessMessage(
-        data?.message ||
-          "If an account with that email exists, a password reset link has been sent."
-      );
+      setFeedback({
+        type: "success",
+        message:
+          data?.message ||
+          "If an account with that email exists, a password reset link has been sent.",
+      });
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          err.message ||
+      setFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          err,
           "Unable to process password reset request."
-      );
+        ),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -81,8 +93,7 @@ export default function Login() {
 
   const toggleMode = (nextForgot) => {
     setIsForgotMode(nextForgot);
-    setError("");
-    setSuccessMessage("");
+    clearFeedback();
   };
 
   return (
@@ -110,31 +121,11 @@ export default function Login() {
           </p>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="mb-4 rounded-xl px-4 py-3 text-sm font-medium"
-            style={{
-              backgroundColor: "var(--status-danger-bg)",
-              color: "var(--status-danger-fg)",
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        {successMessage && (
-          <div
-            role="status"
-            className="mb-4 rounded-xl px-4 py-3 text-sm font-medium"
-            style={{
-              backgroundColor: "var(--status-success-bg)",
-              color: "var(--status-success-fg)",
-            }}
-          >
-            {successMessage}
-          </div>
-        )}
+        <FeedbackBanner
+          feedback={feedback}
+          onDismiss={clearFeedback}
+          className="mb-4"
+        />
 
         {isForgotMode ? (
           <form onSubmit={handleForgotSubmit} className="space-y-4">

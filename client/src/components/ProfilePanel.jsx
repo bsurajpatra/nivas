@@ -14,10 +14,15 @@ import {
   Trash2,
   User,
 } from "lucide-react";
+import FeedbackBanner from "./FeedbackBanner";
 import PasswordInput from "./PasswordInput";
 import apiClient from "../api/client";
 import { env } from "../config/env";
 import { useAuth } from "../context/AuthContext";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 
 const ROLE_LABELS = {
   resident: "Resident",
@@ -34,20 +39,16 @@ export default function ProfilePanel() {
 
   const [name, setName] = useState(user?.name || "");
   const [phone, setPhone] = useState(user?.phone || "");
-  const [profileFeedback, setProfileFeedback] = useState({
-    type: "",
-    message: "",
-  });
+  const [profileFeedback, setProfileFeedback, clearProfileFeedback] =
+    useAutoDismissMessage(5000);
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [passwordFeedback, setPasswordFeedback] = useState({
-    type: "",
-    message: "",
-  });
+  const [passwordFeedback, setPasswordFeedback, clearPasswordFeedback] =
+    useAutoDismissMessage(5000);
   const [savingPassword, setSavingPassword] = useState(false);
 
   useEffect(() => {
@@ -58,8 +59,13 @@ export default function ProfilePanel() {
           setPhone(freshUser.phone || "");
         }
       })
-      .catch(() => {});
-  }, [refreshProfile]);
+      .catch((err) => {
+        setProfileFeedback({
+          type: "error",
+          message: extractErrorMessage(err, "Unable to refresh profile details."),
+        });
+      });
+  }, [refreshProfile, setProfileFeedback]);
 
   const handleAvatarChange = async (event) => {
     const file = event.target.files?.[0];
@@ -319,24 +325,11 @@ export default function ProfilePanel() {
             Profile Details
           </h2>
 
-          {profileFeedback.message && (
-            <div
-              role="status"
-              className="mb-4 rounded-xl px-4 py-2.5 text-sm font-medium"
-              style={{
-                backgroundColor:
-                  profileFeedback.type === "error"
-                    ? "var(--status-danger-bg)"
-                    : "var(--status-success-bg)",
-                color:
-                  profileFeedback.type === "error"
-                    ? "var(--status-danger-fg)"
-                    : "var(--status-success-fg)",
-              }}
-            >
-              {profileFeedback.message}
-            </div>
-          )}
+          <FeedbackBanner
+            feedback={profileFeedback}
+            onDismiss={clearProfileFeedback}
+            className="mb-4"
+          />
 
           <form onSubmit={handleProfileSubmit} className="space-y-4">
             <div>
@@ -410,24 +403,11 @@ export default function ProfilePanel() {
             Change Password
           </h2>
 
-          {passwordFeedback.message && (
-            <div
-              role="status"
-              className="mb-4 rounded-xl px-4 py-2.5 text-sm font-medium"
-              style={{
-                backgroundColor:
-                  passwordFeedback.type === "error"
-                    ? "var(--status-danger-bg)"
-                    : "var(--status-success-bg)",
-                color:
-                  passwordFeedback.type === "error"
-                    ? "var(--status-danger-fg)"
-                    : "var(--status-success-fg)",
-              }}
-            >
-              {passwordFeedback.message}
-            </div>
-          )}
+          <FeedbackBanner
+            feedback={passwordFeedback}
+            onDismiss={clearPasswordFeedback}
+            className="mb-4"
+          />
 
               <form onSubmit={handlePasswordSubmit} className="space-y-4">
                 <div>

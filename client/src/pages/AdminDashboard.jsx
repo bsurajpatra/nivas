@@ -13,12 +13,17 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import ProfilePanel from "../components/ProfilePanel";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
 import apiClient from "../api/client";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 const AMENITY_AUDIENCE_OPTIONS = [
@@ -60,7 +65,7 @@ export default function AdminDashboard() {
     totalOverdue: 0,
   });
   const [selectedTicket, setSelectedTicket] = useState(null);
-  const [feedback, setFeedback] = useState({ type: "", message: "" });
+  const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   // Dedicated Amenity creation state (including two separate visibility options)
   const [amenityName, setAmenityName] = useState("");
@@ -158,7 +163,25 @@ export default function AdminDashboard() {
         setDueSummary(duesRes.value.data.summary);
       }
     }
-  }, []);
+
+    const firstRejected = [
+      ticketsRes,
+      techRes,
+      amenitiesRes,
+      noticesRes,
+      duesRes,
+    ].find((res) => res.status === "rejected");
+
+    if (firstRejected) {
+      setFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          firstRejected.reason,
+          "Some admin data failed to load."
+        ),
+      });
+    }
+  }, [setFeedback]);
 
   useEffect(() => {
     loadAdminData();
@@ -336,24 +359,7 @@ export default function AdminDashboard() {
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
-          {feedback.message && (
-            <div
-              role="status"
-              className="rounded-xl px-4 py-3 text-sm font-medium"
-              style={{
-                backgroundColor:
-                  feedback.type === "error"
-                    ? "var(--status-danger-bg)"
-                    : "var(--status-success-bg)",
-                color:
-                  feedback.type === "error"
-                    ? "var(--status-danger-fg)"
-                    : "var(--status-success-fg)",
-              }}
-            >
-              {feedback.message}
-            </div>
-          )}
+          <FeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
           {activeSection === "overview" && (
             <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

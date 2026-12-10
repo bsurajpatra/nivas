@@ -1,12 +1,18 @@
 /**
  * Public password reset page wired to /reset-password?token=...
  * Submits the single-use token and new password to POST /api/auth/reset-password.
+ * Error alerts automatically dismiss after 5 seconds.
  */
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, KeyRound } from "lucide-react";
+import FeedbackBanner from "../components/FeedbackBanner";
 import PasswordInput from "../components/PasswordInput";
 import apiClient from "../api/client";
+import {
+  extractErrorMessage,
+  useAutoDismissMessage,
+} from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 export default function ResetPassword() {
@@ -16,27 +22,37 @@ export default function ResetPassword() {
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState("");
+  const [errorFeedback, setErrorFeedback, clearErrorFeedback] =
+    useAutoDismissMessage(5000);
   const [successMessage, setSuccessMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    setError("");
+    clearErrorFeedback();
     setSuccessMessage("");
 
     if (!token) {
-      setError("Reset token is missing from the URL. Request a new link.");
+      setErrorFeedback({
+        type: "error",
+        message: "Reset token is missing from the URL. Request a new link.",
+      });
       return;
     }
 
     if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
+      setErrorFeedback({
+        type: "error",
+        message: "New password must be at least 6 characters.",
+      });
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setError("Passwords do not match.");
+      setErrorFeedback({
+        type: "error",
+        message: "Passwords do not match.",
+      });
       return;
     }
 
@@ -52,11 +68,13 @@ export default function ResetPassword() {
         data?.message || "Password reset successfully. You can now sign in."
       );
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          err.message ||
+      setErrorFeedback({
+        type: "error",
+        message: extractErrorMessage(
+          err,
           "Reset failed. The link may be invalid or expired."
-      );
+        ),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -99,18 +117,11 @@ export default function ResetPassword() {
           </div>
         )}
 
-        {error && (
-          <div
-            role="alert"
-            className="mb-4 rounded-xl px-4 py-3 text-sm font-medium"
-            style={{
-              backgroundColor: "var(--status-danger-bg)",
-              color: "var(--status-danger-fg)",
-            }}
-          >
-            {error}
-          </div>
-        )}
+        <FeedbackBanner
+          feedback={errorFeedback}
+          onDismiss={clearErrorFeedback}
+          className="mb-4"
+        />
 
         {successMessage ? (
           <div className="space-y-4">
