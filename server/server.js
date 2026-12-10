@@ -9,6 +9,7 @@ import cors from "cors";
 
 import { env } from "./config/env.js";
 import { connectDB } from "./config/db.js";
+import { registerMailListeners } from "./config/mailBus.js";
 import authenticate from "./middleware/auth.js";
 import authorizeRoles from "./middleware/rbac.js";
 import errorHandler from "./middleware/errorHandler.js";
@@ -72,6 +73,7 @@ app.use(errorHandler);
  * Connect to MongoDB Atlas before opening the HTTP port so requests never hit an unready DB.
  */
 async function startServer() {
+  registerMailListeners();
   await connectDB();
   app.listen(env.port, () => {
     console.log(`Nivas server running on port ${env.port}`);

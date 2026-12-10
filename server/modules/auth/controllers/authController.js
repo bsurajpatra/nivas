@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { env } from "../../../config/env.js";
+import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
 import Flat from "../models/Flat.js";
 import User, { USER_ROLES } from "../models/User.js";
-import { sendPasswordResetEmail } from "../services/mailService.js";
 
 const BCRYPT_SALT_ROUNDS = 10;
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -212,7 +212,8 @@ export async function forgotPassword(req, res, next) {
       );
       await user.save();
 
-      await sendPasswordResetEmail({
+      // Dispatch forgot-password email via the central event-driven mail bus.
+      emitMailEvent(MAIL_EVENTS.FORGOT_PASSWORD, {
         to: user.email,
         name: user.name,
         rawToken,

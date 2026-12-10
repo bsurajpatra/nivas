@@ -1,42 +1,13 @@
 /**
- * Nodemailer transport and transactional email helpers for auth flows.
- * Reads SMTP credentials, sender address, client URL, and expiry strictly from env,
- * and renders message content from shared config/mailTemplates.js.
+ * Auth-domain helper emitting password reset mail events onto the shared mailBus.
+ * Keeps auth flows decoupled from Nodemailer transport details while enforcing
+ * strict event registration in config/mailBus.js.
  */
-import nodemailer from "nodemailer";
-import { env } from "../../../config/env.js";
-import { mailTemplates } from "../../../config/mailTemplates.js";
-
-const mailTransporter = nodemailer.createTransport({
-  host: env.smtpHost,
-  port: env.smtpPort,
-  // Port 465 uses implicit TLS; other standard ports (e.g., 587) negotiate STARTTLS.
-  secure: env.smtpPort === 465,
-  auth: {
-    user: env.smtpUser,
-    pass: env.smtpPass,
-  },
-});
+import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
 
 /**
- * Sends a password reset email containing a single-use link to
- * `${env.clientUrl}/reset-password?token=<rawToken>` and expiration window notice.
+ * Emits a forgot-password email event for asynchronous dispatch via mailBus.
  */
-export async function sendPasswordResetEmail({ to, name, rawToken }) {
-  const resetUrl = `${env.clientUrl}/reset-password?token=${encodeURIComponent(
-    rawToken
-  )}`;
-  const { subject, text, html } = mailTemplates.forgotPassword({
-    name,
-    resetUrl,
-    expiryMins: env.resetTokenExpiryMins,
-  });
-
-  await mailTransporter.sendMail({
-    from: env.mailFrom,
-    to,
-    subject,
-    text,
-    html,
-  });
+export function sendPasswordResetEmail({ to, name, rawToken }) {
+  return emitMailEvent(MAIL_EVENTS.FORGOT_PASSWORD, { to, name, rawToken });
 }

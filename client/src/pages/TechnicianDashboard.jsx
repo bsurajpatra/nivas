@@ -173,7 +173,7 @@ export default function TechnicianDashboard() {
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
         />
 
-        <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+        <main className="w-full flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
           <FeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
           {activeSection === "profile" ? (
