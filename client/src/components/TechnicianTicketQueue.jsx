@@ -45,6 +45,8 @@ export default function TechnicianTicketQueue({
   const baseTickets = mode === "queue" ? activeTickets : completedTickets;
   const displayedTickets = baseTickets.filter((ticket) =>
     matchesSearchQuery(activeSearch, [
+      ticket._id,
+      ticket._id ? `#${String(ticket._id).slice(-6)}` : "",
       ticket.title,
       ticket.description,
       ticket.category,
@@ -181,8 +183,8 @@ export default function TechnicianTicketQueue({
             onChange={setActiveSearch}
             placeholder={
               mode === "queue"
-                ? "Search active queue, flat, status..."
-                : "Search completed history, flat, status..."
+                ? "Search ID, active queue, flat, status..."
+                : "Search ID, completed history, flat, status..."
             }
             ariaLabel={
               mode === "queue"
@@ -211,7 +213,13 @@ export default function TechnicianTicketQueue({
                     scope="col"
                     className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
                   >
-                    Ticket
+                    Ticket ID
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                  >
+                    Title
                   </th>
                   <th
                     scope="col"
@@ -229,7 +237,7 @@ export default function TechnicianTicketQueue({
                     scope="col"
                     className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
                   >
-                    Images
+                    Details
                   </th>
                   <th
                     scope="col"
@@ -257,13 +265,16 @@ export default function TechnicianTicketQueue({
                     key={ticket._id}
                     className="transition hover:bg-[#FAF8F4]/75"
                   >
-                    <td className="max-w-xs px-4 py-3">
-                      <p className="font-semibold text-[#18222B]">
-                        {ticket.title}
-                      </p>
-                      <p className="mt-0.5 line-clamp-1 text-xs text-[#5A6872]">
-                        {ticket.description}
-                      </p>
+                    <td
+                      className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#1E3A4C]"
+                      title={ticket._id}
+                    >
+                      {ticket._id
+                        ? `#${String(ticket._id).slice(-6).toUpperCase()}`
+                        : "—"}
+                    </td>
+                    <td className="max-w-xs px-4 py-3 font-semibold text-[#18222B]">
+                      {ticket.title}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#5A6872]">
                       {ticket.category}
@@ -272,12 +283,14 @@ export default function TechnicianTicketQueue({
                       {ticket.flatId?.flatNumber || "—"}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
-                      {ticket.issueImageUrl || ticket.resolvedImageUrl ? (
+                      {ticket.description ||
+                      ticket.issueImageUrl ||
+                      ticket.resolvedImageUrl ? (
                         <button
                           type="button"
                           onClick={() => setPreviewTicket(ticket)}
-                          aria-label={`View images for ${ticket.title}`}
-                          title="View images"
+                          aria-label={`View description and images for ${ticket.title}`}
+                          title="View description & images"
                           className="inline-flex items-center justify-center rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] p-2 text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
                         >
                           <Eye className="h-4 w-4" />
@@ -444,7 +457,7 @@ export default function TechnicianTicketQueue({
         onClose={() => setSelectedTicket(null)}
       />
 
-      {/* Ticket Images Preview Modal */}
+      {/* Ticket Description & Images Modal */}
       {previewTicket && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -470,6 +483,9 @@ export default function TechnicianTicketQueue({
                   {previewTicket.title}
                 </h3>
                 <p className="text-xs text-[#5A6872]">
+                  {previewTicket._id
+                    ? `#${String(previewTicket._id).slice(-6).toUpperCase()} • `
+                    : ""}
                   Flat {previewTicket.flatId?.flatNumber || "—"} •{" "}
                   {previewTicket.category}
                 </p>
@@ -477,46 +493,61 @@ export default function TechnicianTicketQueue({
               <button
                 type="button"
                 onClick={() => setPreviewTicket(null)}
-                aria-label="Close image preview"
+                aria-label="Close ticket details"
                 className="rounded-lg p-1.5 text-[#5A6872] hover:bg-[#F1ECE4]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div
-              className={`grid gap-4 ${
-                previewTicket.issueImageUrl && previewTicket.resolvedImageUrl
-                  ? "sm:grid-cols-2"
-                  : ""
-              }`}
-            >
-              {previewTicket.issueImageUrl && (
-                <div>
-                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Reported Issue Photo
-                  </p>
-                  <img
-                    src={`${env.apiBaseUrl}${previewTicket.issueImageUrl}`}
-                    alt={`Issue for ${previewTicket.title}`}
-                    className="max-h-[65vh] w-full rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] object-contain"
-                  />
-                </div>
-              )}
-
-              {previewTicket.resolvedImageUrl && (
-                <div>
-                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#15803D]">
-                    Resolution Photo
-                  </p>
-                  <img
-                    src={`${env.apiBaseUrl}${previewTicket.resolvedImageUrl}`}
-                    alt={`Resolution for ${previewTicket.title}`}
-                    className="max-h-[65vh] w-full rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] object-contain"
-                  />
-                </div>
-              )}
+            <div className="mb-4 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                Description
+              </p>
+              <p className="whitespace-pre-wrap text-sm text-[#18222B]">
+                {previewTicket.description || "No description provided."}
+              </p>
             </div>
+
+            {previewTicket.issueImageUrl || previewTicket.resolvedImageUrl ? (
+              <div
+                className={`grid gap-4 ${
+                  previewTicket.issueImageUrl && previewTicket.resolvedImageUrl
+                    ? "sm:grid-cols-2"
+                    : ""
+                }`}
+              >
+                {previewTicket.issueImageUrl && (
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Reported Issue Photo
+                    </p>
+                    <img
+                      src={`${env.apiBaseUrl}${previewTicket.issueImageUrl}`}
+                      alt={`Issue for ${previewTicket.title}`}
+                      className="max-h-[65vh] w-full rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] object-contain"
+                    />
+                  </div>
+                )}
+
+                {previewTicket.resolvedImageUrl && (
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#15803D]">
+                      Resolution Photo
+                    </p>
+                    <img
+                      src={`${env.apiBaseUrl}${previewTicket.resolvedImageUrl}`}
+                      alt={`Resolution for ${previewTicket.title}`}
+                      className="max-h-[65vh] w-full rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-[#5A6872]">
+                No photos uploaded for this ticket.
+              </p>
+            )}
           </div>
         </div>
       )}
