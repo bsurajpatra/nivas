@@ -3,6 +3,12 @@
  * authenticated roles (resident, admin, technician, guard), split visibility controls
  * (audienceVisibility + listingVisibility), admin creation/updates, and deletion.
  */
+import mongoose from "mongoose";
+import {
+  buildPaginationMeta,
+  escapeRegex,
+  parsePaginationQuery,
+} from "../../../utils/pagination.js";
 import Notice, {
   NOTICE_AUDIENCE_VISIBILITIES,
   NOTICE_LISTING_VISIBILITIES,
@@ -44,13 +50,12 @@ function getAllowedAudiencesForRole(role) {
  * GET /api/notices
  * Accessible to all authenticated roles (resident, admin, technician, guard).
  * - Admins see all notices (optionally filtered by audienceVisibility / listingVisibility).
- * - Non-admins see published notices matching their role's allowed audience scopes
- *   (defaulting legacy records without visibility fields to society-wide + published).
- * Always sorted pinned first, then newest first.
+ * - Non-admins see published notices matching their role's allowed audience scopes.
+ * Supports server-side pagination (?page, ?limit) and ?search, always sorted pinned first, then newest first.
  */
 export async function listNotices(req, res, next) {
   try {
-    const filter = {};
+    const baseFilter = {};
 
     if (req.user.role === "admin") {
       const { audienceVisibility, listingVisibility } = req.query;
@@ -61,12 +66,12 @@ export async function listNotices(req, res, next) {
       if (visibilityError) {
         return res.status(400).json({ success: false, message: visibilityError });
       }
-      if (audienceVisibility) filter.audienceVisibility = audienceVisibility;
-      if (listingVisibility) filter.listingVisibility = listingVisibility;
+      if (audienceVisibility) baseFilter.audienceVisibility = audienceVisibility;
+      if (listingVisibility) baseFilter.listingVisibility = listingVisibility;
     } else {
       const allowedAudiences = getAllowedAudiencesForRole(req.user.role);
 
-      filter.$and = [
+      baseFilter.$and = [
         {
           $or: [
             { listingVisibility: "published" },
@@ -82,19 +87,89 @@ export async function listNotices(req, res, next) {
       ];
     }
 
-    const notices = await Notice.find(filter)
-      .populate("createdBy", "name role")
-      .sort({ pinned: -1, createdAt: -1 });
+    const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
+    const userObjectId = new mongoose.Types.ObjectId(req.user.id);
 
-    const enrichedNotices = notices.map((doc) => {
-      const obj = doc.toObject();
-      const isRead =
-        Array.isArray(obj.readBy) &&
-        obj.readBy.some((uid) => String(uid) === String(req.user.id));
-      return { ...obj, isRead };
+    const [unreadCount, publishedCount, totalCount] = await Promise.all([
+      Notice.countDocuments({ ...baseFilter, readBy: { $ne: userObjectId } }),
+      Notice.countDocuments({
+        ...baseFilter,
+        $or: [
+          { listingVisibility: "published" },
+          { listingVisibility: { $exists: false } },
+        ],
+      }),
+      Notice.countDocuments(baseFilter),
+    ]);
+
+    const pipeline = [
+      { $match: baseFilter },
+      {
+        $lookup: {
+          from: "users",
+          localField: "createdBy",
+          foreignField: "_id",
+          as: "createdByDoc",
+          pipeline: [{ $project: { name: 1, role: 1 } }],
+        },
+      },
+      {
+        $addFields: {
+          createdBy: {
+            $ifNull: [{ $arrayElemAt: ["$createdByDoc", 0] }, null],
+          },
+          isRead: {
+            $in: [userObjectId, { $ifNull: ["$readBy", []] }],
+          },
+        },
+      },
+      { $project: { createdByDoc: 0 } },
+    ];
+
+    const trimmedSearch =
+      typeof req.query.search === "string" ? req.query.search.trim() : "";
+    if (trimmedSearch) {
+      const regex = new RegExp(escapeRegex(trimmedSearch), "i");
+      pipeline.push({
+        $match: {
+          $or: [
+            { title: regex },
+            { body: regex },
+            { category: regex },
+            { audienceVisibility: regex },
+            { listingVisibility: regex },
+            { "createdBy.name": regex },
+          ],
+        },
+      });
+    }
+
+    pipeline.push({ $sort: { pinned: -1, createdAt: -1 } });
+
+    let notices = [];
+    let pagination = null;
+
+    if (isPaginated) {
+      pipeline.push({
+        $facet: {
+          items: [{ $skip: skip }, { $limit: limit }],
+          totalCount: [{ $count: "count" }],
+        },
+      });
+      const [result] = await Notice.aggregate(pipeline);
+      notices = result?.items || [];
+      const filteredTotal = result?.totalCount?.[0]?.count || 0;
+      pagination = buildPaginationMeta(filteredTotal, page, limit);
+    } else {
+      notices = await Notice.aggregate(pipeline);
+    }
+
+    return res.status(200).json({
+      success: true,
+      notices,
+      counts: { unreadCount, publishedCount, totalCount },
+      pagination,
     });
-
-    return res.status(200).json({ success: true, notices: enrichedNotices });
   } catch (err) {
     return next(err);
   }

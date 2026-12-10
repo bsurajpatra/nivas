@@ -4,7 +4,13 @@
  *   Open -> Assigned (admin) -> In Progress (technician/admin)
  *     -> Resolved (technician/admin) -> Verified (resident own flat)
  */
+import mongoose from "mongoose";
 import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
+import {
+  buildPaginationMeta,
+  escapeRegex,
+  parsePaginationQuery,
+} from "../../../utils/pagination.js";
 import User from "../../auth/models/User.js";
 import Ticket, { TICKET_STATUSES } from "../models/Ticket.js";
 
@@ -39,10 +45,11 @@ function tryEmitMail(eventName, payload) {
  * GET /api/tickets
  * Scopes ticket visibility by role: residents see their flat's tickets,
  * technicians see tickets assigned to them, and admins see all tickets.
+ * Supports server-side pagination (?page, ?limit), ?scope=queue|history, and ?search.
  */
 export async function listTickets(req, res, next) {
   try {
-    let filter = {};
+    const baseMatch = {};
     if (req.user.role === "resident") {
       if (!req.user.flatId) {
         return res.status(400).json({
@@ -50,31 +57,133 @@ export async function listTickets(req, res, next) {
           message: "Resident account is not linked to a flat.",
         });
       }
-      filter = { flatId: req.user.flatId };
+      baseMatch.flatId = new mongoose.Types.ObjectId(req.user.flatId);
     } else if (req.user.role === "technician") {
-      filter = { assignedTo: req.user.id };
+      baseMatch.assignedTo = new mongoose.Types.ObjectId(req.user.id);
     }
 
-    const tickets = await Ticket.find(filter)
-      .populate("flatId", "block flatNumber")
-      .populate("createdBy", "name email")
-      .populate("assignedTo", "name email")
-      .sort({ updatedAt: -1, createdAt: -1 });
+    const { scope, search } = req.query;
+    const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
 
-    // Order by most recent activity (updatedAt, latest timeline event, or createdAt) descending.
-    const latestTicketActivityMs = (ticket) => {
-      const timelineTimes = Array.isArray(ticket.timeline)
-        ? ticket.timeline.map((entry) => new Date(entry.timestamp || 0).getTime())
-        : [];
-      return Math.max(
-        new Date(ticket.updatedAt || 0).getTime(),
-        new Date(ticket.createdAt || 0).getTime(),
-        ...timelineTimes
-      );
-    };
-    tickets.sort((a, b) => latestTicketActivityMs(b) - latestTicketActivityMs(a));
+    // Role-scoped counts remain accurate even when only one paginated slice is returned.
+    const [activeCount, completedCount, openCount] = await Promise.all([
+      Ticket.countDocuments({
+        ...baseMatch,
+        status: { $in: ["Assigned", "In Progress"] },
+      }),
+      Ticket.countDocuments({
+        ...baseMatch,
+        status: { $in: ["Resolved", "Verified"] },
+      }),
+      Ticket.countDocuments({ ...baseMatch, status: "Open" }),
+    ]);
 
-    return res.status(200).json({ success: true, tickets });
+    const scopedMatch = { ...baseMatch };
+    if (scope === "queue") {
+      scopedMatch.status = { $in: ["Assigned", "In Progress"] };
+    } else if (scope === "history") {
+      scopedMatch.status = { $in: ["Resolved", "Verified"] };
+    }
+
+    const pipeline = [
+      { $match: scopedMatch },
+      {
+        $lookup: {
+          from: "flats",
+          localField: "flatId",
+          foreignField: "_id",
+          as: "flatDoc",
+          pipeline: [{ $project: { block: 1, flatNumber: 1 } }],
+        },
+      },
+      {
+        $lookup: {
+          from: "users",
+          localField: "createdBy",
+          foreignField: "_id",
+          as: "createdByDoc",
+          pipeline: [{ $project: { name: 1, email: 1 } }],
+        },
+      },
+      {
+        $lookup: {
+          from: "users",
+          localField: "assignedTo",
+          foreignField: "_id",
+          as: "assignedToDoc",
+          pipeline: [{ $project: { name: 1, email: 1 } }],
+        },
+      },
+      {
+        $addFields: {
+          flatId: { $ifNull: [{ $arrayElemAt: ["$flatDoc", 0] }, null] },
+          createdBy: {
+            $ifNull: [{ $arrayElemAt: ["$createdByDoc", 0] }, null],
+          },
+          assignedTo: {
+            $ifNull: [{ $arrayElemAt: ["$assignedToDoc", 0] }, null],
+          },
+          idString: { $toString: "$_id" },
+          lastActivityAt: {
+            $max: [
+              "$updatedAt",
+              "$createdAt",
+              { $ifNull: [{ $max: "$timeline.timestamp" }, "$createdAt"] },
+            ],
+          },
+        },
+      },
+      { $project: { flatDoc: 0, createdByDoc: 0, assignedToDoc: 0 } },
+    ];
+
+    const trimmedSearch = typeof search === "string" ? search.trim() : "";
+    if (trimmedSearch) {
+      const textRegex = new RegExp(escapeRegex(trimmedSearch), "i");
+      const idToken = trimmedSearch.replace(/^#/, "");
+      const idRegex = idToken ? new RegExp(escapeRegex(idToken), "i") : textRegex;
+      pipeline.push({
+        $match: {
+          $or: [
+            { idString: idRegex },
+            { title: textRegex },
+            { description: textRegex },
+            { category: textRegex },
+            { status: textRegex },
+            { "flatId.block": textRegex },
+            { "flatId.flatNumber": textRegex },
+            { "createdBy.name": textRegex },
+          ],
+        },
+      });
+    }
+
+    pipeline.push({ $sort: { lastActivityAt: -1, createdAt: -1 } });
+    pipeline.push({ $project: { idString: 0, lastActivityAt: 0 } });
+
+    let tickets = [];
+    let pagination = null;
+
+    if (isPaginated) {
+      pipeline.push({
+        $facet: {
+          items: [{ $skip: skip }, { $limit: limit }],
+          totalCount: [{ $count: "count" }],
+        },
+      });
+      const [result] = await Ticket.aggregate(pipeline);
+      tickets = result?.items || [];
+      const totalItems = result?.totalCount?.[0]?.count || 0;
+      pagination = buildPaginationMeta(totalItems, page, limit);
+    } else {
+      tickets = await Ticket.aggregate(pipeline);
+    }
+
+    return res.status(200).json({
+      success: true,
+      tickets,
+      counts: { activeCount, completedCount, openCount },
+      pagination,
+    });
   } catch (err) {
     return next(err);
   }

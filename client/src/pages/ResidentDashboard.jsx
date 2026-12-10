@@ -56,15 +56,13 @@ export default function ResidentDashboard() {
   const [visitorType, setVisitorType] = useState(VISITOR_TYPES[0]);
 
   const [dues, setDues] = useState([]);
-  const [notices, setNotices] = useState([]);
+  const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   const openTicketsCount = tickets.filter((t) => t.status !== "Verified").length;
   const unpaidDuesCount = dues.filter(
     (item) => String(item.status).toLowerCase() !== "paid"
   ).length;
-
-  const unreadNoticesCount = notices.filter((n) => !n.isRead).length;
 
   // Separate sidebar items for Amenities, Tickets, Visitor Passes, Dues, and Notices.
   const navItems = [
@@ -111,7 +109,7 @@ export default function ResidentDashboard() {
         apiClient.get("/tickets"),
         apiClient.get("/visitors"),
         apiClient.get("/dues"),
-        apiClient.get("/notices"),
+        apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
       ]);
 
       if (amenitiesRes.status === "fulfilled") {
@@ -136,7 +134,7 @@ export default function ResidentDashboard() {
         setDues(duesRes.value.data?.dues || []);
       }
       if (noticesRes.status === "fulfilled") {
-        setNotices(noticesRes.value.data?.notices || []);
+        setUnreadNoticesCount(noticesRes.value.data?.counts?.unreadCount || 0);
       }
 
       const firstRejected = [
@@ -296,12 +294,6 @@ export default function ResidentDashboard() {
         message: err.response?.data?.message || "Payment failed.",
       });
     }
-  };
-
-  const handleNoticeRead = (updatedNotice) => {
-    setNotices((prev) =>
-      prev.map((n) => (n._id === updatedNotice._id ? updatedNotice : n))
-    );
   };
 
   const selectedAmenity = amenities.find((a) => a._id === selectedAmenityId);
@@ -686,7 +678,7 @@ export default function ResidentDashboard() {
           )}
 
           {activeTab === "notices" && (
-            <NoticeFeed notices={notices} onNoticeRead={handleNoticeRead} />
+            <NoticeFeed onUnreadCountChange={setUnreadNoticesCount} />
           )}
 
           {activeTab === "profile" && <ProfilePanel />}

@@ -1,7 +1,7 @@
 /**
  * Tabular society Notices feed shared across Resident, Technician, and Guard views.
- * Provides a Detail modal ("View") and persistent "Mark as Read" action backed by
- * PATCH /api/notices/:id/read, with 5-second auto-dismiss feedback handling.
+ * Uses server-side pagination + search via useServerFeed with infinite-scroll
+ * DottedLoader and persistent Mark-as-Read updates.
  */
 import { useEffect, useState } from "react";
 import { Bell, Check, CheckCheck, Eye, Pin, X } from "lucide-react";
@@ -11,9 +11,10 @@ import {
   extractErrorMessage,
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
-import { sortNoticesByRecent } from "../utils/sortByRecent";
+import { useServerFeed } from "../hooks/useServerFeed";
+import DottedLoader from "./DottedLoader";
 import FeedbackBanner from "./FeedbackBanner";
-import SearchBar, { matchesSearchQuery } from "./SearchBar";
+import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
 const AUDIENCE_LABELS = {
@@ -23,22 +24,36 @@ const AUDIENCE_LABELS = {
   admins_only: "Admins Only",
 };
 
-export default function NoticeFeed({ notices = [], onNoticeRead }) {
+export default function NoticeFeed({ onUnreadCountChange }) {
   const { user } = useAuth();
   const [selectedNotice, setSelectedNotice] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [markingId, setMarkingId] = useState(null);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
-  const orderedNotices = sortNoticesByRecent(notices);
-  const filteredNotices = orderedNotices.filter((notice) =>
-    matchesSearchQuery(searchQuery, [
-      notice.title,
-      notice.body,
-      notice.category,
-      AUDIENCE_LABELS[notice.audienceVisibility] || notice.audienceVisibility,
-      notice.createdBy?.name,
-    ])
-  );
+
+  const {
+    items: notices,
+    setItems: setNotices,
+    counts,
+    setCounts,
+    isInitialLoading,
+    isLoadingMore,
+    hasMore,
+    hasActiveSearch,
+    sentinelRef,
+  } = useServerFeed({
+    endpoint: "/notices",
+    itemsKey: "notices",
+    search: searchQuery,
+    pageSize: 5,
+    errorMessage: "Unable to load notices.",
+    onError: (message) => setFeedback({ type: "error", message }),
+    onCountsChange: (nextCounts) => {
+      if (typeof nextCounts?.unreadCount === "number") {
+        onUnreadCountChange?.(nextCounts.unreadCount);
+      }
+    },
+  });
 
   // Close the notice detail modal on Escape key press.
   useEffect(() => {
@@ -60,13 +75,26 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
     );
   };
 
+  const unreadCount =
+    typeof counts?.unreadCount === "number"
+      ? counts.unreadCount
+      : notices.filter((notice) => !checkIsRead(notice)).length;
+
   const handleMarkAsRead = async (notice) => {
     clearFeedback();
+    const wasUnread = !checkIsRead(notice);
     try {
       setMarkingId(notice._id);
       const { data } = await apiClient.patch(`/notices/${notice._id}/read`);
       const updated = data?.notice || { ...notice, isRead: true };
-      onNoticeRead?.(updated);
+      setNotices((prev) =>
+        prev.map((item) => (item._id === updated._id ? updated : item))
+      );
+      if (wasUnread) {
+        const nextUnread = Math.max(0, unreadCount - 1);
+        setCounts((prev) => ({ ...prev, unreadCount: nextUnread }));
+        onUnreadCountChange?.(nextUnread);
+      }
       if (selectedNotice?._id === notice._id) {
         setSelectedNotice(updated);
       }
@@ -86,11 +114,11 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
           <Bell className="h-4 w-4 text-[#D96B43]" />
-          Society Notices (
-          {searchQuery.trim()
-            ? `${filteredNotices.length} of ${notices.length}`
-            : notices.length}
-          )
+          <span>
+            {unreadCount > 0
+              ? `Society Notices (${unreadCount} unread)`
+              : "Society Notices"}
+          </span>
         </h2>
         <SearchBar
           value={searchQuery}
@@ -106,16 +134,17 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
         className="mb-4"
       />
 
-      {notices.length === 0 ? (
+      {isInitialLoading && notices.length === 0 ? (
+        <DottedLoader label="Loading notices..." />
+      ) : notices.length === 0 ? (
         <p className="text-sm text-[#5A6872]">
-          No published notices available right now.
-        </p>
-      ) : filteredNotices.length === 0 ? (
-        <p className="text-sm text-[#5A6872]">
-          No notices match your search.
+          {hasActiveSearch
+            ? "No notices match your search."
+            : "No published notices available right now."}
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+        <>
+          <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
           <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
             <thead className="bg-[#FAF8F4]">
               <tr>
@@ -158,7 +187,7 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2DBD0] bg-white">
-              {filteredNotices.map((notice) => {
+              {notices.map((notice) => {
                 const isRead = checkIsRead(notice);
                 return (
                   <tr
@@ -247,6 +276,12 @@ export default function NoticeFeed({ notices = [], onNoticeRead }) {
             </tbody>
           </table>
         </div>
+        {(hasMore || isLoadingMore) && (
+          <div ref={sentinelRef}>
+            <DottedLoader />
+          </div>
+        )}
+      </>
       )}
 
       {/* Notice Detail Modal */}

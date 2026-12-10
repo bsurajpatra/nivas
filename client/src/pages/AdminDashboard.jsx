@@ -13,10 +13,11 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import DottedLoader from "../components/DottedLoader";
 import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import ProfilePanel from "../components/ProfilePanel";
-import SearchBar, { matchesSearchQuery } from "../components/SearchBar";
+import SearchBar from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
@@ -26,7 +27,8 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { sortNoticesByRecent, sortTicketsByRecent } from "../utils/sortByRecent";
+import { useServerFeed } from "../hooks/useServerFeed";
+import { sortTicketsByRecent } from "../utils/sortByRecent";
 
 const AMENITY_AUDIENCE_OPTIONS = [
   { value: "all_residents", label: "All Residents" },
@@ -59,7 +61,6 @@ export default function AdminDashboard() {
   const [tickets, setTickets] = useState([]);
   const [technicians, setTechnicians] = useState([]);
   const [amenities, setAmenities] = useState([]);
-  const [notices, setNotices] = useState([]);
   const [dues, setDues] = useState([]);
   const [dueSummary, setDueSummary] = useState({
     totalPending: 0,
@@ -95,22 +96,20 @@ export default function AdminDashboard() {
   );
   const [dueAmount, setDueAmount] = useState("3500");
 
+  const adminNoticesFeed = useServerFeed({
+    endpoint: "/notices",
+    itemsKey: "notices",
+    search: noticeSearch,
+    pageSize: 5,
+    errorMessage: "Unable to load notices.",
+    onError: (message) => setFeedback({ type: "error", message }),
+  });
+
   const openTicketCount = tickets.filter((t) => t.status === "Open").length;
   const unpaidDuesCount = dues.filter(
     (d) => String(d.status).toLowerCase() !== "paid"
   ).length;
-  const publishedNoticeCount = notices.filter(
-    (n) => n.listingVisibility === "published"
-  ).length;
-  const filteredAdminNotices = sortNoticesByRecent(notices).filter((notice) =>
-    matchesSearchQuery(noticeSearch, [
-      notice.title,
-      notice.body,
-      notice.category,
-      notice.audienceVisibility,
-      notice.listingVisibility,
-    ])
-  );
+  const publishedNoticeCount = adminNoticesFeed.counts?.publishedCount || 0;
 
   // Separate sidebar items for Overview, Ticket Triage, Amenities, Notices, and Society Dues.
   const navItems = [
@@ -131,7 +130,6 @@ export default function AdminDashboard() {
       id: "notices",
       label: "Notices",
       icon: Bell,
-      badgeCount: notices.length,
     },
     {
       id: "dues",
@@ -148,12 +146,11 @@ export default function AdminDashboard() {
   useDocumentTitle(`${activeLabel} — Admin`, openTicketCount);
 
   const loadAdminData = useCallback(async () => {
-    const [ticketsRes, techRes, amenitiesRes, noticesRes, duesRes] =
+    const [ticketsRes, techRes, amenitiesRes, duesRes] =
       await Promise.allSettled([
         apiClient.get("/tickets"),
         apiClient.get("/auth/technicians"),
         apiClient.get("/bookings/amenities"),
-        apiClient.get("/notices"),
         apiClient.get("/dues"),
       ]);
 
@@ -166,9 +163,6 @@ export default function AdminDashboard() {
     if (amenitiesRes.status === "fulfilled") {
       setAmenities(amenitiesRes.value.data?.amenities || []);
     }
-    if (noticesRes.status === "fulfilled") {
-      setNotices(noticesRes.value.data?.notices || []);
-    }
     if (duesRes.status === "fulfilled") {
       setDues(duesRes.value.data?.dues || []);
       if (duesRes.value.data?.summary) {
@@ -180,7 +174,6 @@ export default function AdminDashboard() {
       ticketsRes,
       techRes,
       amenitiesRes,
-      noticesRes,
       duesRes,
     ].find((res) => res.status === "rejected");
 
@@ -278,7 +271,7 @@ export default function AdminDashboard() {
         type: "success",
         message: "Notice saved.",
       });
-      loadAdminData();
+      adminNoticesFeed.refresh();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -295,7 +288,7 @@ export default function AdminDashboard() {
         type: "success",
         message: "Notice visibility updated.",
       });
-      loadAdminData();
+      adminNoticesFeed.refresh();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -309,7 +302,7 @@ export default function AdminDashboard() {
     try {
       await apiClient.delete(`/notices/${noticeId}`);
       setFeedback({ type: "success", message: "Notice deleted." });
-      loadAdminData();
+      adminNoticesFeed.refresh();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -734,11 +727,7 @@ export default function AdminDashboard() {
               <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5 lg:col-span-2">
                 <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <h2 className="text-base font-bold text-[#18222B]">
-                    Notices Feed & Visibility Controls (
-                    {noticeSearch.trim()
-                      ? `${filteredAdminNotices.length} of ${notices.length}`
-                      : notices.length}
-                    )
+                    Notices Feed & Visibility Controls
                   </h2>
                   <SearchBar
                     value={noticeSearch}
@@ -747,17 +736,19 @@ export default function AdminDashboard() {
                     ariaLabel="Search admin notices"
                   />
                 </div>
-                {notices.length === 0 ? (
+                {adminNoticesFeed.isInitialLoading &&
+                adminNoticesFeed.items.length === 0 ? (
+                  <DottedLoader label="Loading notices..." />
+                ) : adminNoticesFeed.items.length === 0 ? (
                   <p className="text-sm text-[#5A6872]">
-                    No notices published yet.
-                  </p>
-                ) : filteredAdminNotices.length === 0 ? (
-                  <p className="text-sm text-[#5A6872]">
-                    No notices match your search.
+                    {adminNoticesFeed.hasActiveSearch
+                      ? "No notices match your search."
+                      : "No notices published yet."}
                   </p>
                 ) : (
-                  <div className="space-y-3">
-                    {filteredAdminNotices.map((notice) => (
+                  <>
+                    <div className="space-y-3">
+                      {adminNoticesFeed.items.map((notice) => (
                       <article
                         key={notice._id}
                         className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
@@ -848,7 +839,14 @@ export default function AdminDashboard() {
                         </div>
                       </article>
                     ))}
-                  </div>
+                    </div>
+                    {(adminNoticesFeed.hasMore ||
+                      adminNoticesFeed.isLoadingMore) && (
+                      <div ref={adminNoticesFeed.sentinelRef}>
+                        <DottedLoader />
+                      </div>
+                    )}
+                  </>
                 )}
               </section>
             </div>

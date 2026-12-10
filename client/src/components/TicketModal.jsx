@@ -3,8 +3,16 @@
  * 1) Create Ticket: submits title, category, description, and optional issueImage upload.
  * 2) Inspect Ticket: displays status timeline, technician note, and optional Verify Fix action.
  */
-import { useState } from "react";
-import { X, Upload, CheckCircle2, Clock } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  ArrowDown,
+  ArrowRight,
+  CheckCircle2,
+  Circle,
+  Clock,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -13,6 +21,13 @@ import FeedbackBanner from "./FeedbackBanner";
 import StatusBadge from "./StatusBadge";
 
 const CATEGORIES = ["Plumbing", "Electrical", "Carpentry", "Common Area"];
+const TICKET_WORKFLOW_STAGES = [
+  { status: "Open", actorHint: "Resident" },
+  { status: "Assigned", actorHint: "Admin" },
+  { status: "In Progress", actorHint: "Technician" },
+  { status: "Resolved", actorHint: "Technician" },
+  { status: "Verified", actorHint: "Resident" },
+];
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -31,6 +46,17 @@ export default function TicketModal({
   const [errorFeedback, setErrorFeedback, clearErrorFeedback] =
     useAutoDismissMessage(5000);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -115,14 +141,45 @@ export default function TicketModal({
     timelineEntries.find((entry) => entry.status === "Resolved")?.note ||
     "";
 
+  const currentStageIndex = TICKET_WORKFLOW_STAGES.findIndex(
+    (stage) => stage.status === ticket?.status
+  );
+
+  // Build ordered workflow stages enriched with recorded timeline timestamps and notes.
+  const flowchartStages = TICKET_WORKFLOW_STAGES.map((stage, idx) => {
+    const stageEntries = timelineEntries.filter(
+      (entry) => entry.status === stage.status
+    );
+    const latestEntry = stageEntries[stageEntries.length - 1] || null;
+    const isFinalVerified = ticket?.status === "Verified";
+    const isCompleted =
+      currentStageIndex >= 0 &&
+      (idx < currentStageIndex || (isFinalVerified && idx === currentStageIndex));
+    const isCurrent =
+      currentStageIndex >= 0 && idx === currentStageIndex && !isFinalVerified;
+
+    return {
+      ...stage,
+      entries: stageEntries,
+      latestEntry,
+      state: isCompleted ? "completed" : isCurrent ? "current" : "pending",
+    };
+  });
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
       <div
         className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-6 shadow-xl"
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
         }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-lg font-bold text-[#18222B]">
@@ -245,30 +302,132 @@ export default function TicketModal({
             )}
 
             <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                Status Timeline
+              <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                Status Workflow Flowchart
               </p>
-              <ul className="space-y-2 border-l-2 border-[#E2DBD0] pl-4">
-                {timelineEntries.map((entry, idx) => {
-                  const entryDate = entry.timestamp || entry.at;
+
+              {/* Compact horizontal progression overview */}
+              <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-2.5">
+                {flowchartStages.map((stage, idx) => {
+                  const pillStyles =
+                    stage.state === "completed"
+                      ? {
+                          backgroundColor: "var(--status-success-bg)",
+                          color: "var(--status-success-fg)",
+                        }
+                      : stage.state === "current"
+                        ? {
+                            backgroundColor: "var(--brand-primary)",
+                            color: "#FFFFFF",
+                          }
+                        : {
+                            backgroundColor: "#FFFFFF",
+                            color: "var(--text-secondary)",
+                          };
+
                   return (
-                    <li key={`${entry.status}-${idx}`} className="text-sm">
-                      <div className="flex items-center gap-2">
-                        <Clock className="h-3.5 w-3.5 text-[#D96B43]" />
-                        <span className="font-semibold text-[#18222B]">{entry.status}</span>
-                        {entryDate && (
-                          <span className="text-xs text-[#5A6872]">
-                            {new Date(entryDate).toLocaleString()}
-                          </span>
+                    <div key={stage.status} className="flex items-center gap-1.5">
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-[#E2DBD0] px-2.5 py-1 text-[11px] font-bold"
+                        style={pillStyles}
+                      >
+                        {stage.state === "completed" && (
+                          <CheckCircle2 className="h-3 w-3" />
                         )}
-                      </div>
-                      {entry.note && (
-                        <p className="mt-0.5 text-xs text-[#5A6872]">{entry.note}</p>
+                        {stage.state === "current" && (
+                          <Clock className="h-3 w-3" />
+                        )}
+                        {stage.status}
+                      </span>
+                      {idx < flowchartStages.length - 1 && (
+                        <ArrowRight
+                          className="h-3.5 w-3.5 shrink-0 text-[#5A6872]"
+                          aria-hidden="true"
+                        />
                       )}
-                    </li>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
+
+              {/* Connected step-by-step flowchart nodes with timestamps & notes */}
+              <div className="flex flex-col items-stretch">
+                {flowchartStages.map((stage, idx) => {
+                  const isCompleted = stage.state === "completed";
+                  const isCurrent = stage.state === "current";
+                  const latestDate =
+                    stage.latestEntry?.timestamp || stage.latestEntry?.at;
+
+                  return (
+                    <div key={stage.status} className="flex flex-col items-stretch">
+                      <div
+                        className={`rounded-xl border p-3.5 transition ${
+                          isCurrent
+                            ? "border-[#D96B43] bg-[#FAF8F4] ring-2 ring-[#D96B43]/20"
+                            : isCompleted
+                              ? "border-[#BBF7D0] bg-[#DCFCE7]/35"
+                              : "border-dashed border-[#E2DBD0] bg-[#FAF8F4]/50 opacity-75"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            {isCompleted ? (
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D]" />
+                            ) : isCurrent ? (
+                              <Clock className="h-4 w-4 shrink-0 text-[#D96B43]" />
+                            ) : (
+                              <Circle className="h-4 w-4 shrink-0 text-[#5A6872]" />
+                            )}
+                            <span className="text-sm font-bold text-[#18222B]">
+                              {stage.status}
+                            </span>
+                            <span className="rounded-full bg-[#F1ECE4] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A4C]">
+                              {stage.actorHint}
+                            </span>
+                          </div>
+
+                          <span className="text-xs font-medium text-[#5A6872]">
+                            {latestDate
+                              ? new Date(latestDate).toLocaleString()
+                              : isCurrent
+                                ? "Active Stage"
+                                : "Pending"}
+                          </span>
+                        </div>
+
+                        {stage.entries.length > 0 && (
+                          <div className="mt-2 space-y-1 pl-6">
+                            {stage.entries.map((entry, entryIdx) => {
+                              const entryDate = entry.timestamp || entry.at;
+                              return (
+                                <p
+                                  key={`${stage.status}-note-${entryIdx}`}
+                                  className="text-xs text-[#5A6872]"
+                                >
+                                  {entry.note || `Moved to ${stage.status}`}
+                                  {stage.entries.length > 1 && entryDate
+                                    ? ` (${new Date(entryDate).toLocaleString()})`
+                                    : ""}
+                                </p>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {idx < flowchartStages.length - 1 && (
+                        <div className="flex justify-center py-1" aria-hidden="true">
+                          <ArrowDown
+                            className={`h-4 w-4 ${
+                              isCompleted ? "text-[#15803D]" : "text-[#5A6872]/60"
+                            }`}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {onVerifyFix && ticket?.status === "Resolved" && (

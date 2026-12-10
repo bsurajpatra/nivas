@@ -23,14 +23,9 @@ export default function GuardGate() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
-  const [passes, setPasses] = useState([]);
-  const [notices, setNotices] = useState([]);
+  const [activeVisitorsCount, setActiveVisitorsCount] = useState(0);
+  const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
-
-  const activeVisitorsCount = passes.filter(
-    (p) => p.status === "Checked In"
-  ).length;
-  const unreadNoticesCount = notices.filter((n) => !n.isRead).length;
 
   const navItems = [
     {
@@ -54,14 +49,16 @@ export default function GuardGate() {
       : (navItems.find((item) => item.id === activeSection) || navItems[0]).label;
   useDocumentTitle(`${activeLabel} — Gate`, activeVisitorsCount);
 
-  const loadGateData = useCallback(async () => {
+  const loadGateCounts = useCallback(async () => {
     const [passesRes, noticesRes] = await Promise.allSettled([
-      apiClient.get("/visitors"),
-      apiClient.get("/notices"),
+      apiClient.get("/visitors", { params: { page: 1, limit: 1 } }),
+      apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
     ]);
 
     if (passesRes.status === "fulfilled") {
-      setPasses(passesRes.value.data?.passes || []);
+      setActiveVisitorsCount(
+        passesRes.value.data?.counts?.activeVisitorsCount || 0
+      );
     } else {
       setFeedback({
         type: "error",
@@ -73,7 +70,7 @@ export default function GuardGate() {
     }
 
     if (noticesRes.status === "fulfilled") {
-      setNotices(noticesRes.value.data?.notices || []);
+      setUnreadNoticesCount(noticesRes.value.data?.counts?.unreadCount || 0);
     } else if (passesRes.status === "fulfilled") {
       setFeedback({
         type: "error",
@@ -86,14 +83,8 @@ export default function GuardGate() {
   }, [setFeedback]);
 
   useEffect(() => {
-    loadGateData();
-  }, [loadGateData]);
-
-  const handleNoticeRead = (updatedNotice) => {
-    setNotices((prev) =>
-      prev.map((n) => (n._id === updatedNotice._id ? updatedNotice : n))
-    );
-  };
+    loadGateCounts();
+  }, [loadGateCounts]);
 
   return (
     <div className="flex min-h-screen">
@@ -120,15 +111,14 @@ export default function GuardGate() {
           {(activeSection === "verify" || activeSection === "history") && (
             <VisitorPassManager
               mode={activeSection}
-              passes={passes}
-              onRefreshPasses={loadGateData}
+              onActiveCountChange={setActiveVisitorsCount}
               onFeedback={setFeedback}
               onClearFeedback={clearFeedback}
             />
           )}
 
           {activeSection === "notices" && (
-            <NoticeFeed notices={notices} onNoticeRead={handleNoticeRead} />
+            <NoticeFeed onUnreadCountChange={setUnreadNoticesCount} />
           )}
 
           {activeSection === "profile" && <ProfilePanel />}

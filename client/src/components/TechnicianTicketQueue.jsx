@@ -8,8 +8,9 @@ import { CheckCircle2, Eye, Play, Upload, Wrench, X } from "lucide-react";
 import apiClient from "../api/client";
 import { env } from "../config/env";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
-import { sortTicketsByRecent } from "../utils/sortByRecent";
-import SearchBar, { matchesSearchQuery } from "./SearchBar";
+import { useServerFeed } from "../hooks/useServerFeed";
+import DottedLoader from "./DottedLoader";
+import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 import TicketModal from "./TicketModal";
 
@@ -18,11 +19,11 @@ const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export default function TechnicianTicketQueue({
   mode = "queue",
-  tickets = [],
-  onRefreshTickets,
+  onActiveCountChange,
   onFeedback,
   onClearFeedback,
 }) {
+  const normalizedMode = mode === "queue" ? "queue" : "history";
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [previewTicket, setPreviewTicket] = useState(null);
   const [resolvingTicket, setResolvingTicket] = useState(null);
@@ -31,38 +32,42 @@ export default function TechnicianTicketQueue({
   const [submittingFix, setSubmittingFix] = useState(false);
   const [searchByMode, setSearchByMode] = useState({ queue: "", history: "" });
 
-  const activeSearch = searchByMode[mode] || "";
+  const activeSearch = searchByMode[normalizedMode] || "";
   const setActiveSearch = (value) =>
-    setSearchByMode((prev) => ({ ...prev, [mode]: value }));
+    setSearchByMode((prev) => ({ ...prev, [normalizedMode]: value }));
 
-  const activeTickets = sortTicketsByRecent(
-    tickets.filter((t) => ["Assigned", "In Progress"].includes(t.status))
-  );
-  const completedTickets = sortTicketsByRecent(
-    tickets.filter((t) => ["Resolved", "Verified"].includes(t.status))
-  );
+  const {
+    items: displayedTickets,
+    counts,
+    isInitialLoading,
+    isLoadingMore,
+    hasMore,
+    hasActiveSearch,
+    sentinelRef,
+    refresh,
+  } = useServerFeed({
+    endpoint: "/tickets",
+    itemsKey: "tickets",
+    search: activeSearch,
+    extraParams: { scope: normalizedMode },
+    pageSize: 5,
+    errorMessage: "Unable to load assigned tickets.",
+    onError: (message) => onFeedback?.({ type: "error", message }),
+    onCountsChange: (nextCounts) => {
+      if (typeof nextCounts?.activeCount === "number") {
+        onActiveCountChange?.(nextCounts.activeCount);
+      }
+    },
+  });
 
-  const baseTickets = mode === "queue" ? activeTickets : completedTickets;
-  const displayedTickets = baseTickets.filter((ticket) =>
-    matchesSearchQuery(activeSearch, [
-      ticket._id,
-      ticket._id ? `#${String(ticket._id).slice(-6)}` : "",
-      ticket.title,
-      ticket.description,
-      ticket.category,
-      ticket.status,
-      ticket.flatId?.block,
-      ticket.flatId?.flatNumber,
-      ticket.createdBy?.name,
-    ])
-  );
-  const countLabel = activeSearch.trim()
-    ? `${displayedTickets.length} of ${baseTickets.length}`
-    : `${baseTickets.length}`;
+  const activeQueueCount =
+    typeof counts?.activeCount === "number"
+      ? counts.activeCount
+      : displayedTickets.length;
   const headingLabel =
-    mode === "queue"
-      ? `Active Queue (${countLabel})`
-      : `Completed History (${countLabel})`;
+    normalizedMode === "queue"
+      ? `Active Queue (${activeQueueCount})`
+      : "Completed History";
 
   // Close the Complete Fix or Image Preview modal on Escape key press.
   useEffect(() => {
@@ -96,7 +101,7 @@ export default function TechnicianTicketQueue({
         type: "success",
         message: "Ticket moved to In Progress.",
       });
-      onRefreshTickets?.();
+      refresh();
     } catch (err) {
       onFeedback?.({
         type: "error",
@@ -155,7 +160,7 @@ export default function TechnicianTicketQueue({
         type: "success",
         message: "Ticket marked as Resolved.",
       });
-      onRefreshTickets?.();
+      refresh();
     } catch (err) {
       onFeedback?.({
         type: "error",
@@ -171,7 +176,7 @@ export default function TechnicianTicketQueue({
       <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
-            {mode === "queue" ? (
+            {normalizedMode === "queue" ? (
               <Wrench className="h-4 w-4 text-[#D96B43]" />
             ) : (
               <CheckCircle2 className="h-4 w-4 text-[#D96B43]" />
@@ -182,30 +187,31 @@ export default function TechnicianTicketQueue({
             value={activeSearch}
             onChange={setActiveSearch}
             placeholder={
-              mode === "queue"
+              normalizedMode === "queue"
                 ? "Search ID, active queue, flat, status..."
                 : "Search ID, completed history, flat, status..."
             }
             ariaLabel={
-              mode === "queue"
+              normalizedMode === "queue"
                 ? "Search active ticket queue"
                 : "Search completed ticket history"
             }
           />
         </div>
 
-        {baseTickets.length === 0 ? (
-          <p className="text-sm text-[#5A6872]">
-            {mode === "queue"
-              ? "No active tickets currently assigned to you."
-              : "No completed repairs recorded yet."}
-          </p>
+        {isInitialLoading && displayedTickets.length === 0 ? (
+          <DottedLoader label="Loading tickets..." />
         ) : displayedTickets.length === 0 ? (
           <p className="text-sm text-[#5A6872]">
-            No tickets match your search.
+            {hasActiveSearch
+              ? "No tickets match your search."
+              : normalizedMode === "queue"
+                ? "No active tickets currently assigned to you."
+                : "No completed repairs recorded yet."}
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+          <>
+            <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
             <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
               <thead className="bg-[#FAF8F4]">
                 <tr>
@@ -350,6 +356,12 @@ export default function TechnicianTicketQueue({
               </tbody>
             </table>
           </div>
+          {(hasMore || isLoadingMore) && (
+            <div ref={sentinelRef}>
+              <DottedLoader />
+            </div>
+          )}
+        </>
         )}
       </section>
 

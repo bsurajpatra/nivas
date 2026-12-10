@@ -3,7 +3,13 @@
  * guard check-in / check-out verification: Expected -> Checked In -> Checked Out.
  */
 import crypto from "node:crypto";
+import mongoose from "mongoose";
 import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
+import {
+  buildPaginationMeta,
+  escapeRegex,
+  parsePaginationQuery,
+} from "../../../utils/pagination.js";
 import User from "../../auth/models/User.js";
 import VisitorPass from "../models/VisitorPass.js";
 
@@ -95,27 +101,104 @@ export async function createVisitorPass(req, res, next) {
 /**
  * GET /api/visitors
  * Residents see passes for their own flat; guards and admins see all passes.
+ * Supports server-side pagination (?page, ?limit), ?scope=active|history, and ?search.
  */
 export async function listVisitorPasses(req, res, next) {
   try {
-    const filter =
-      req.user.role === "resident" ? { flatId: req.user.flatId } : {};
+    const baseMatch =
+      req.user.role === "resident" && req.user.flatId
+        ? { flatId: new mongoose.Types.ObjectId(req.user.flatId) }
+        : req.user.role === "resident"
+          ? { flatId: null }
+          : {};
 
-    const passes = await VisitorPass.find(filter)
-      .populate("flatId", "block flatNumber")
-      .sort({ updatedAt: -1, createdAt: -1 });
+    const { scope, search } = req.query;
+    const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
 
-    // Order by most recent gate activity (checkOutAt, checkInAt, updatedAt, createdAt) descending.
-    const latestPassActivityMs = (pass) =>
-      Math.max(
-        new Date(pass.checkOutAt || 0).getTime(),
-        new Date(pass.checkInAt || 0).getTime(),
-        new Date(pass.updatedAt || 0).getTime(),
-        new Date(pass.createdAt || 0).getTime()
-      );
-    passes.sort((a, b) => latestPassActivityMs(b) - latestPassActivityMs(a));
+    const [activeVisitorsCount, totalPassesCount] = await Promise.all([
+      VisitorPass.countDocuments({ ...baseMatch, status: "Checked In" }),
+      VisitorPass.countDocuments(baseMatch),
+    ]);
 
-    return res.status(200).json({ success: true, passes });
+    const scopedMatch = { ...baseMatch };
+    if (scope === "active") {
+      scopedMatch.status = "Checked In";
+    }
+
+    const pipeline = [
+      { $match: scopedMatch },
+      {
+        $lookup: {
+          from: "flats",
+          localField: "flatId",
+          foreignField: "_id",
+          as: "flatDoc",
+          pipeline: [{ $project: { block: 1, flatNumber: 1 } }],
+        },
+      },
+      {
+        $addFields: {
+          flatId: { $ifNull: [{ $arrayElemAt: ["$flatDoc", 0] }, null] },
+          lastActivityAt:
+            scope === "active"
+              ? { $ifNull: ["$checkInAt", { $ifNull: ["$updatedAt", "$createdAt"] }] }
+              : {
+                  $max: [
+                    "$checkOutAt",
+                    "$checkInAt",
+                    "$updatedAt",
+                    "$createdAt",
+                  ],
+                },
+        },
+      },
+      { $project: { flatDoc: 0 } },
+    ];
+
+    const trimmedSearch = typeof search === "string" ? search.trim() : "";
+    if (trimmedSearch) {
+      const regex = new RegExp(escapeRegex(trimmedSearch), "i");
+      pipeline.push({
+        $match: {
+          $or: [
+            { visitorName: regex },
+            { visitorType: regex },
+            { passCode: regex },
+            { status: regex },
+            { "flatId.block": regex },
+            { "flatId.flatNumber": regex },
+          ],
+        },
+      });
+    }
+
+    pipeline.push({ $sort: { lastActivityAt: -1, createdAt: -1 } });
+    pipeline.push({ $project: { lastActivityAt: 0 } });
+
+    let passes = [];
+    let pagination = null;
+
+    if (isPaginated) {
+      pipeline.push({
+        $facet: {
+          items: [{ $skip: skip }, { $limit: limit }],
+          totalCount: [{ $count: "count" }],
+        },
+      });
+      const [result] = await VisitorPass.aggregate(pipeline);
+      passes = result?.items || [];
+      const totalItems = result?.totalCount?.[0]?.count || 0;
+      pagination = buildPaginationMeta(totalItems, page, limit);
+    } else {
+      passes = await VisitorPass.aggregate(pipeline);
+    }
+
+    return res.status(200).json({
+      success: true,
+      passes,
+      counts: { activeVisitorsCount, totalPassesCount },
+      pagination,
+    });
   } catch (err) {
     return next(err);
   }

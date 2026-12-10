@@ -7,14 +7,14 @@ import { useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import apiClient from "../api/client";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
-import { sortPassesByRecent } from "../utils/sortByRecent";
-import SearchBar, { matchesSearchQuery } from "./SearchBar";
+import { useServerFeed } from "../hooks/useServerFeed";
+import DottedLoader from "./DottedLoader";
+import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
 export default function VisitorPassManager({
   mode = "verify",
-  passes = [],
-  onRefreshPasses,
+  onActiveCountChange,
   onFeedback,
   onClearFeedback,
 }) {
@@ -23,21 +23,41 @@ export default function VisitorPassManager({
   const [lookedUpPass, setLookedUpPass] = useState(null);
   const [lookingUp, setLookingUp] = useState(false);
 
-  const activeVisitors = sortPassesByRecent(
-    passes.filter((p) => p.status === "Checked In"),
-    { preferCheckIn: true }
-  );
-  const orderedPasses = sortPassesByRecent(passes);
-  const filteredPasses = orderedPasses.filter((pass) =>
-    matchesSearchQuery(historySearch, [
-      pass.visitorName,
-      pass.visitorType,
-      pass.passCode,
-      pass.flatId?.block,
-      pass.flatId?.flatNumber,
-      pass.status,
-    ])
-  );
+  const activeFeed = useServerFeed({
+    endpoint: "/visitors",
+    itemsKey: "passes",
+    extraParams: { scope: "active" },
+    pageSize: 5,
+    enabled: mode === "verify",
+    errorMessage: "Unable to load active visitors.",
+    onError: (message) => onFeedback?.({ type: "error", message }),
+    onCountsChange: (nextCounts) => {
+      if (typeof nextCounts?.activeVisitorsCount === "number") {
+        onActiveCountChange?.(nextCounts.activeVisitorsCount);
+      }
+    },
+  });
+
+  const historyFeed = useServerFeed({
+    endpoint: "/visitors",
+    itemsKey: "passes",
+    search: historySearch,
+    extraParams: { scope: "history" },
+    pageSize: 5,
+    enabled: mode === "history",
+    errorMessage: "Unable to load visitor passes.",
+    onError: (message) => onFeedback?.({ type: "error", message }),
+    onCountsChange: (nextCounts) => {
+      if (typeof nextCounts?.activeVisitorsCount === "number") {
+        onActiveCountChange?.(nextCounts.activeVisitorsCount);
+      }
+    },
+  });
+
+  const activeVisitorsCount =
+    typeof activeFeed.counts?.activeVisitorsCount === "number"
+      ? activeFeed.counts.activeVisitorsCount
+      : activeFeed.items.length;
 
   const handleLookupPass = async (event) => {
     event.preventDefault();
@@ -92,7 +112,11 @@ export default function VisitorPassManager({
             ? `Visitor ${cleaned} checked in.`
             : `Visitor ${cleaned} checked out.`,
       });
-      onRefreshPasses?.();
+      if (mode === "history") {
+        historyFeed.refresh();
+      } else {
+        activeFeed.refresh();
+      }
     } catch (err) {
       onFeedback?.({
         type: "error",
@@ -106,11 +130,7 @@ export default function VisitorPassManager({
       <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-base font-bold text-[#18222B]">
-            All Visitor Passes (
-            {historySearch.trim()
-              ? `${filteredPasses.length} of ${passes.length}`
-              : passes.length}
-            )
+            All Visitor Passes
           </h2>
           <SearchBar
             value={historySearch}
@@ -119,18 +139,27 @@ export default function VisitorPassManager({
             ariaLabel="Search all visitor passes"
           />
         </div>
-        {passes.length === 0 ? (
-          <p className="text-sm text-[#5A6872]">No visitor passes found.</p>
-        ) : filteredPasses.length === 0 ? (
+        {historyFeed.isInitialLoading && historyFeed.items.length === 0 ? (
+          <DottedLoader label="Loading visitor passes..." />
+        ) : historyFeed.items.length === 0 ? (
           <p className="text-sm text-[#5A6872]">
-            No visitor passes match your search.
+            {historyFeed.hasActiveSearch
+              ? "No visitor passes match your search."
+              : "No visitor passes found."}
           </p>
         ) : (
-          <VisitorPassTable
-            passes={filteredPasses}
-            onVerifyPass={handleVerifyPass}
-            showCheckOut
-          />
+          <>
+            <VisitorPassTable
+              passes={historyFeed.items}
+              onVerifyPass={handleVerifyPass}
+              showCheckOut
+            />
+            {(historyFeed.hasMore || historyFeed.isLoadingMore) && (
+              <div ref={historyFeed.sentinelRef}>
+                <DottedLoader />
+              </div>
+            )}
+          </>
         )}
       </section>
     );
@@ -196,19 +225,28 @@ export default function VisitorPassManager({
 
       <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
         <h2 className="mb-4 text-base font-bold text-[#18222B]">
-          Active Visitors Inside ({activeVisitors.length})
+          Active Visitors Inside ({activeVisitorsCount})
         </h2>
 
-        {activeVisitors.length === 0 ? (
+        {activeFeed.isInitialLoading && activeFeed.items.length === 0 ? (
+          <DottedLoader label="Loading active visitors..." />
+        ) : activeFeed.items.length === 0 ? (
           <p className="text-sm text-[#5A6872]">
             No visitors currently checked in.
           </p>
         ) : (
-          <VisitorPassTable
-            passes={activeVisitors}
-            onVerifyPass={handleVerifyPass}
-            showCheckOut={false}
-          />
+          <>
+            <VisitorPassTable
+              passes={activeFeed.items}
+              onVerifyPass={handleVerifyPass}
+              showCheckOut={false}
+            />
+            {(activeFeed.hasMore || activeFeed.isLoadingMore) && (
+              <div ref={activeFeed.sentinelRef}>
+                <DottedLoader />
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>
