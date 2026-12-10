@@ -4,7 +4,7 @@
  * DottedLoader and persistent Mark-as-Read updates.
  */
 import { useEffect, useState } from "react";
-import { Bell, Check, CheckCheck, Eye, Pin, X } from "lucide-react";
+import { Bell, Check, CheckCheck, Eye, Paperclip, Pin, X } from "lucide-react";
 import apiClient from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -14,6 +14,7 @@ import {
 import { useServerFeed } from "../hooks/useServerFeed";
 import DottedLoader from "./DottedLoader";
 import FeedbackBanner from "./FeedbackBanner";
+import NoticeAttachment, { isPdfAttachment } from "./NoticeAttachment";
 import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
@@ -205,6 +206,12 @@ export default function NoticeFeed({ onUnreadCountChange }) {
                           />
                         )}
                         <span>{notice.title}</span>
+                        {notice.attachmentUrl && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#F1ECE4] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1E3A4C]">
+                            <Paperclip className="h-3 w-3" />
+                            {isPdfAttachment(notice) ? "PDF" : "Image"}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
@@ -338,6 +345,8 @@ export default function NoticeFeed({ onUnreadCountChange }) {
             <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4 text-sm leading-relaxed text-[#18222B] whitespace-pre-wrap">
               {selectedNotice.body}
             </div>
+
+            <NoticeAttachment notice={selectedNotice} />
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5A6872]">
               <div>

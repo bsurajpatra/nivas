@@ -7,8 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Building2,
+  Eye,
   LayoutDashboard,
+  Paperclip,
   Pin,
+  Plus,
   Receipt,
   Trash2,
   Wrench,
@@ -16,6 +19,8 @@ import {
 import DottedLoader from "../components/DottedLoader";
 import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
+import { isPdfAttachment } from "../components/NoticeAttachment";
+import NoticeModal from "../components/NoticeModal";
 import ProfilePanel from "../components/ProfilePanel";
 import SearchBar from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
@@ -81,15 +86,9 @@ export default function AdminDashboard() {
   const [amenityListingVisibility, setAmenityListingVisibility] =
     useState("active");
 
-  // Dedicated Notice creation state (including two separate visibility options)
-  const [noticeTitle, setNoticeTitle] = useState("");
-  const [noticeBody, setNoticeBody] = useState("");
-  const [noticeCategory, setNoticeCategory] = useState("General");
-  const [noticePinned, setNoticePinned] = useState(false);
-  const [noticeAudienceVisibility, setNoticeAudienceVisibility] =
-    useState("all_society");
-  const [noticeListingVisibility, setNoticeListingVisibility] =
-    useState("published");
+  // Notice creation & detail modal state
+  const [isNoticeCreateOpen, setIsNoticeCreateOpen] = useState(false);
+  const [inspectedNotice, setInspectedNotice] = useState(null);
 
   const [billingMonth, setBillingMonth] = useState(() =>
     new Date().toISOString().slice(0, 7)
@@ -250,34 +249,14 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleCreateNotice = async (event) => {
-    event.preventDefault();
-    setFeedback({ type: "", message: "" });
-    try {
-      await apiClient.post("/notices", {
-        title: noticeTitle.trim(),
-        body: noticeBody.trim(),
-        category: noticeCategory,
-        pinned: noticePinned,
-        audienceVisibility: noticeAudienceVisibility,
-        listingVisibility: noticeListingVisibility,
-      });
-      setNoticeTitle("");
-      setNoticeBody("");
-      setNoticePinned(false);
-      setNoticeAudienceVisibility("all_society");
-      setNoticeListingVisibility("published");
-      setFeedback({
-        type: "success",
-        message: "Notice saved.",
-      });
-      adminNoticesFeed.refresh();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || "Failed to create notice.",
-      });
-    }
+  const handleCreateNotice = async (formData) => {
+    clearFeedback();
+    await apiClient.post("/notices", formData);
+    setFeedback({
+      type: "success",
+      message: "Notice published.",
+    });
+    adminNoticesFeed.refresh();
   };
 
   // Updates a notice's audienceVisibility, listingVisibility, or pinned state independently via PATCH /api/notices/:id.
@@ -624,232 +603,208 @@ export default function AdminDashboard() {
           )}
 
           {activeSection === "notices" && (
-            <div className="grid gap-6 lg:grid-cols-3">
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-                <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
                   <Bell className="h-4 w-4 text-[#D96B43]" />
-                  Publish Society Notice
+                  Notices Feed & Visibility Controls
                 </h2>
-                <form onSubmit={handleCreateNotice} className="space-y-3">
-                  <input
-                    type="text"
-                    value={noticeTitle}
-                    onChange={(e) => setNoticeTitle(e.target.value)}
-                    placeholder="Notice title"
-                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                    required
-                  />
-                  <textarea
-                    rows={3}
-                    value={noticeBody}
-                    onChange={(e) => setNoticeBody(e.target.value)}
-                    placeholder="Announcement details..."
-                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                    required
-                  />
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                        Category
-                      </label>
-                      <select
-                        value={noticeCategory}
-                        onChange={(e) => setNoticeCategory(e.target.value)}
-                        className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-xs font-medium"
-                      >
-                        <option value="General">General</option>
-                        <option value="Maintenance">Maintenance</option>
-                        <option value="Emergency">Emergency</option>
-                      </select>
-                    </div>
-                    <div className="flex items-end pb-2">
-                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#18222B]">
-                        <input
-                          type="checkbox"
-                          checked={noticePinned}
-                          onChange={(e) => setNoticePinned(e.target.checked)}
-                        />
-                        Pin to top
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Two independent visibility options for Notices */}
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                      Audience Visibility
-                    </label>
-                    <select
-                      value={noticeAudienceVisibility}
-                      onChange={(e) =>
-                        setNoticeAudienceVisibility(e.target.value)
-                      }
-                      className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
-                    >
-                      {NOTICE_AUDIENCE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                      Listing Visibility
-                    </label>
-                    <select
-                      value={noticeListingVisibility}
-                      onChange={(e) =>
-                        setNoticeListingVisibility(e.target.value)
-                      }
-                      className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
-                    >
-                      {NOTICE_LISTING_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
-                    style={{ backgroundColor: "var(--brand-secondary)" }}
-                  >
-                    Save Notice
-                  </button>
-                </form>
-              </section>
-
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5 lg:col-span-2">
-                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <h2 className="text-base font-bold text-[#18222B]">
-                    Notices Feed & Visibility Controls
-                  </h2>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <SearchBar
                     value={noticeSearch}
                     onChange={setNoticeSearch}
                     placeholder="Search notices, category, status..."
                     ariaLabel="Search admin notices"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setIsNoticeCreateOpen(true)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                    style={{ backgroundColor: "var(--brand-primary)" }}
+                  >
+                    <Plus className="h-4 w-4" />
+                    Create Public Notice
+                  </button>
                 </div>
-                {adminNoticesFeed.isInitialLoading &&
-                adminNoticesFeed.items.length === 0 ? (
-                  <DottedLoader label="Loading notices..." />
-                ) : adminNoticesFeed.items.length === 0 ? (
-                  <p className="text-sm text-[#5A6872]">
-                    {adminNoticesFeed.hasActiveSearch
-                      ? "No notices match your search."
-                      : "No notices published yet."}
-                  </p>
-                ) : (
-                  <>
-                    <div className="space-y-3">
-                      {adminNoticesFeed.items.map((notice) => (
-                      <article
-                        key={notice._id}
-                        className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18222B]">
-                              {notice.pinned && (
-                                <Pin className="h-3.5 w-3.5 text-[#D96B43]" />
+              </div>
+
+              {adminNoticesFeed.isInitialLoading &&
+              adminNoticesFeed.items.length === 0 ? (
+                <DottedLoader label="Loading notices..." />
+              ) : adminNoticesFeed.items.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  {adminNoticesFeed.hasActiveSearch
+                    ? "No notices match your search."
+                    : "No notices published yet."}
+                </p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+                    <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+                      <thead className="bg-[#FAF8F4]">
+                        <tr>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Title
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Category
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Audience Visibility
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Listing Visibility
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Media
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Actions
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                        {adminNoticesFeed.items.map((notice) => (
+                          <tr
+                            key={notice._id}
+                            className="transition hover:bg-[#FAF8F4]/75"
+                          >
+                            <td className="max-w-xs px-4 py-3">
+                              <div className="flex items-center gap-1.5 font-semibold text-[#18222B]">
+                                {notice.pinned && (
+                                  <Pin
+                                    className="h-3.5 w-3.5 shrink-0 text-[#D96B43]"
+                                    aria-label="Pinned notice"
+                                  />
+                                )}
+                                <span className="truncate">{notice.title}</span>
+                              </div>
+                              {notice.createdAt && (
+                                <p className="mt-0.5 text-[11px] text-[#5A6872]">
+                                  Posted{" "}
+                                  {new Date(notice.createdAt).toLocaleDateString()}
+                                </p>
                               )}
-                              {notice.title}
-                            </h3>
-                            <p className="mt-1 text-xs text-[#5A6872]">
-                              {notice.body}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <StatusBadge status={notice.category} />
-                            <StatusBadge status={notice.listingVisibility} />
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteNotice(notice._id)}
-                              aria-label={`Delete notice ${notice.title}`}
-                              className="rounded p-1 text-[#B91C1C] hover:bg-[#FEE2E2]"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                          <div>
-                            <label className="mb-1 block text-[11px] font-semibold uppercase text-[#5A6872]">
-                              Audience Visibility
-                            </label>
-                            <select
-                              value={notice.audienceVisibility}
-                              onChange={(e) =>
-                                handleNoticeVisibilityChange(notice._id, {
-                                  audienceVisibility: e.target.value,
-                                })
-                              }
-                              className="w-full rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium"
-                            >
-                              {NOTICE_AUDIENCE_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="mb-1 block text-[11px] font-semibold uppercase text-[#5A6872]">
-                              Listing Visibility
-                            </label>
-                            <select
-                              value={notice.listingVisibility}
-                              onChange={(e) =>
-                                handleNoticeVisibilityChange(notice._id, {
-                                  listingVisibility: e.target.value,
-                                })
-                              }
-                              className="w-full rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium"
-                            >
-                              {NOTICE_LISTING_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="flex items-end">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleNoticeVisibilityChange(notice._id, {
-                                  pinned: !notice.pinned,
-                                })
-                              }
-                              className="w-full rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1E3A4C] hover:bg-[#F1ECE4]"
-                            >
-                              {notice.pinned ? "Unpin Notice" : "Pin Notice"}
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    ))}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <StatusBadge status={notice.category} />
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <select
+                                value={notice.audienceVisibility}
+                                onChange={(e) =>
+                                  handleNoticeVisibilityChange(notice._id, {
+                                    audienceVisibility: e.target.value,
+                                  })
+                                }
+                                aria-label={`Audience visibility for ${notice.title}`}
+                                className="rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium"
+                              >
+                                {NOTICE_AUDIENCE_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <select
+                                value={notice.listingVisibility}
+                                onChange={(e) =>
+                                  handleNoticeVisibilityChange(notice._id, {
+                                    listingVisibility: e.target.value,
+                                  })
+                                }
+                                aria-label={`Listing visibility for ${notice.title}`}
+                                className="rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium"
+                              >
+                                {NOTICE_LISTING_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              {notice.attachmentUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectedNotice(notice)}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#F1ECE4] px-2.5 py-1 text-xs font-semibold text-[#1E3A4C] hover:bg-[#E2DBD0]"
+                                >
+                                  <Paperclip className="h-3 w-3" />
+                                  <span>
+                                    {isPdfAttachment(notice) ? "PDF" : "Image"}
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="text-xs text-[#5A6872]">—</span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                              <div className="inline-flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectedNotice(notice)}
+                                  aria-label={`View notice ${notice.title}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-semibold text-[#1E3A4C] hover:bg-[#F1ECE4]"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  <span>View</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleNoticeVisibilityChange(notice._id, {
+                                      pinned: !notice.pinned,
+                                    })
+                                  }
+                                  className="rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1E3A4C] hover:bg-[#F1ECE4]"
+                                >
+                                  {notice.pinned ? "Unpin" : "Pin"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteNotice(notice._id)}
+                                  aria-label={`Delete notice ${notice.title}`}
+                                  className="rounded-lg p-1.5 text-[#B91C1C] hover:bg-[#FEE2E2]"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {(adminNoticesFeed.hasMore ||
+                    adminNoticesFeed.isLoadingMore) && (
+                    <div ref={adminNoticesFeed.sentinelRef}>
+                      <DottedLoader />
                     </div>
-                    {(adminNoticesFeed.hasMore ||
-                      adminNoticesFeed.isLoadingMore) && (
-                      <div ref={adminNoticesFeed.sentinelRef}>
-                        <DottedLoader />
-                      </div>
-                    )}
-                  </>
-                )}
-              </section>
-            </div>
+                  )}
+                </>
+              )}
+            </section>
           )}
 
           {activeSection === "dues" && (
@@ -941,6 +896,19 @@ export default function AdminDashboard() {
         mode="inspect"
         ticket={selectedTicket}
         onClose={() => setSelectedTicket(null)}
+      />
+
+      <NoticeModal
+        isOpen={isNoticeCreateOpen || Boolean(inspectedNotice)}
+        mode={isNoticeCreateOpen ? "create" : "inspect"}
+        notice={inspectedNotice}
+        audienceOptions={NOTICE_AUDIENCE_OPTIONS}
+        listingOptions={NOTICE_LISTING_OPTIONS}
+        onClose={() => {
+          setIsNoticeCreateOpen(false);
+          setInspectedNotice(null);
+        }}
+        onSubmitCreate={handleCreateNotice}
       />
     </div>
   );

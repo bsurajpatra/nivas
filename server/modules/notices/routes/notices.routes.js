@@ -5,6 +5,7 @@
 import { Router } from "express";
 import authenticate from "../../../middleware/auth.js";
 import authorizeRoles from "../../../middleware/rbac.js";
+import { uploadNoticeAttachment } from "../middleware/noticeUpload.js";
 import {
   createNotice,
   deleteNotice,
@@ -22,7 +23,13 @@ router.get(
   authorizeRoles("resident", "admin", "technician", "guard"),
   listNotices
 );
-router.post("/", authenticate, authorizeRoles("admin"), createNotice);
+router.post(
+  "/",
+  authenticate,
+  authorizeRoles("admin"),
+  uploadNoticeAttachment,
+  createNotice
+);
 router.patch(
   "/:id/read",
   authenticate,

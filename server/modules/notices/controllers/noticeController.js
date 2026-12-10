@@ -206,14 +206,19 @@ export async function createNotice(req, res, next) {
       return res.status(400).json({ success: false, message: visibilityError });
     }
 
+    const isPinned = pinned === true || pinned === "true";
+
     const notice = await Notice.create({
       title: String(title).trim(),
       body: String(body).trim(),
       category: category || undefined,
-      pinned: Boolean(pinned),
+      pinned: isPinned,
       audienceVisibility: audienceVisibility || "all_society",
       listingVisibility: listingVisibility || "published",
       createdBy: req.user.id,
+      attachmentUrl: req.file ? `/uploads/${req.file.filename}` : "",
+      attachmentName: req.file ? req.file.originalname || req.file.filename : "",
+      attachmentMimeType: req.file ? req.file.mimetype || "" : "",
     });
 
     return res.status(201).json({ success: true, notice });

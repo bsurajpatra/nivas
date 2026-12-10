@@ -64,6 +64,18 @@ const noticeSchema = new mongoose.Schema(
       ref: "User",
       required: [true, "Author reference is required"],
     },
+    attachmentUrl: {
+      type: String,
+      default: "",
+    },
+    attachmentName: {
+      type: String,
+      default: "",
+    },
+    attachmentMimeType: {
+      type: String,
+      default: "",
+    },
     // Tracks user IDs who have explicitly marked this notice as read.
     readBy: [
       {
