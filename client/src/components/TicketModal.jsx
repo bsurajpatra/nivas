@@ -1,11 +1,10 @@
 /**
  * Modal supporting two modes:
  * 1) Create Ticket: submits title, category, description, and optional issueImage upload.
- * 2) Inspect Ticket: displays status timeline, uploaded issue/resolved images via env.apiBaseUrl, and optional actions.
+ * 2) Inspect Ticket: displays status timeline, technician note, and optional Verify Fix action.
  */
 import { useState } from "react";
 import { X, Upload, CheckCircle2, Clock } from "lucide-react";
-import { env } from "../config/env";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -237,32 +236,6 @@ export default function TicketModal({
             </div>
 
             <p className="text-sm text-[#18222B]">{ticket?.description}</p>
-
-            {ticket?.issueImageUrl && (
-              <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                  Reported Issue Image
-                </p>
-                <img
-                  src={`${env.apiBaseUrl}${ticket.issueImageUrl}`}
-                  alt="Reported maintenance issue"
-                  className="max-h-56 w-full rounded-xl border border-[#E2DBD0] object-cover"
-                />
-              </div>
-            )}
-
-            {ticket?.resolvedImageUrl && (
-              <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                  Resolution Photo
-                </p>
-                <img
-                  src={`${env.apiBaseUrl}${ticket.resolvedImageUrl}`}
-                  alt="Resolved maintenance fix"
-                  className="max-h-56 w-full rounded-xl border border-[#E2DBD0] object-cover"
-                />
-              </div>
-            )}
 
             {resolvedNote && (
               <div className="rounded-xl bg-[#FAF8F4] p-3 text-sm text-[#18222B]">
