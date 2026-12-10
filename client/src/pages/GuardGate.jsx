@@ -4,7 +4,7 @@
  * inside-community logs, and shows staff-visible notices in a dedicated tab.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Bell, ClipboardList, LogIn, ShieldCheck, Users } from "lucide-react";
+import { Bell, ClipboardList, LogIn, ShieldCheck } from "lucide-react";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
 import ProfilePanel from "../components/ProfilePanel";
@@ -26,11 +26,10 @@ export default function GuardGate() {
   const activeVisitors = passes.filter((p) => p.status === "Checked In");
 
   const navItems = [
-    { id: "verify", label: "Gate Verification", icon: ShieldCheck },
     {
-      id: "active",
-      label: "Active Visitors",
-      icon: Users,
+      id: "verify",
+      label: "Gate Verification",
+      icon: ShieldCheck,
       badgeCount: activeVisitors.length,
     },
     { id: "history", label: "All Passes Log", icon: ClipboardList },
@@ -142,89 +141,89 @@ export default function GuardGate() {
           )}
 
           {activeSection === "verify" && (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-6">
-              <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-[#18222B]">
-                <ShieldCheck className="h-5 w-5 text-[#D96B43]" />
-                Verify 6-Digit Visitor Pass
-              </h2>
+            <div className="space-y-6">
+              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-6">
+                <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-[#18222B]">
+                  <ShieldCheck className="h-5 w-5 text-[#D96B43]" />
+                  Verify 6-Digit Visitor Pass
+                </h2>
 
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={passCode}
-                  onChange={(e) => setPassCode(e.target.value.replace(/\D/g, ""))}
-                  placeholder="Enter 6-digit code"
-                  className="flex-1 rounded-xl border border-[#E2DBD0] px-4 py-3 font-mono text-lg tracking-widest outline-none focus:border-[#D96B43]"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleVerifyPass()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold text-white"
-                  style={{ backgroundColor: "var(--brand-primary)" }}
-                >
-                  <LogIn className="h-4 w-4" />
-                  Verify / Check In or Out
-                </button>
-              </div>
-            </section>
-          )}
-
-          {(activeSection === "verify" || activeSection === "active") && (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <h2 className="mb-4 text-base font-bold text-[#18222B]">
-                Active Visitors Inside ({activeVisitors.length})
-              </h2>
-
-              {activeVisitors.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  No visitors currently checked in.
-                </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {activeVisitors.map((visitor) => (
-                    <div
-                      key={visitor._id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                    >
-                      <div>
-                        <p className="font-semibold text-[#18222B]">
-                          {visitor.visitorName}
-                        </p>
-                        <p className="text-xs text-[#5A6872]">
-                          Flat {visitor.flatId?.flatNumber || "—"} •{" "}
-                          {visitor.visitorType}
-                        </p>
-                        <p className="mt-1 font-mono text-xs font-bold text-[#D96B43]">
-                          Code: {visitor.passCode}
-                        </p>
-                        {visitor.checkInAt && (
-                          <p className="mt-1 text-[11px] text-[#5A6872]">
-                            Check-in:{" "}
-                            <span className="font-medium text-[#18222B]">
-                              {new Date(visitor.checkInAt).toLocaleString()}
-                            </span>
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex flex-col items-end gap-2">
-                        <StatusBadge status={visitor.status} />
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyPass(visitor.passCode)}
-                          className="rounded-lg px-2.5 py-1 text-xs font-semibold text-white"
-                          style={{ backgroundColor: "var(--brand-secondary)" }}
-                        >
-                          Check Out
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={passCode}
+                    onChange={(e) => setPassCode(e.target.value.replace(/\D/g, ""))}
+                    placeholder="Enter 6-digit code"
+                    className="flex-1 rounded-xl border border-[#E2DBD0] px-4 py-3 font-mono text-lg tracking-widest outline-none focus:border-[#D96B43]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleVerifyPass()}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold text-white"
+                    style={{ backgroundColor: "var(--brand-primary)" }}
+                  >
+                    <LogIn className="h-4 w-4" />
+                    Verify / Check In or Out
+                  </button>
                 </div>
-              )}
-            </section>
+              </section>
+
+              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                <h2 className="mb-4 text-base font-bold text-[#18222B]">
+                  Active Visitors Inside ({activeVisitors.length})
+                </h2>
+
+                {activeVisitors.length === 0 ? (
+                  <p className="text-sm text-[#5A6872]">
+                    No visitors currently checked in.
+                  </p>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {activeVisitors.map((visitor) => (
+                      <div
+                        key={visitor._id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
+                      >
+                        <div>
+                          <p className="font-semibold text-[#18222B]">
+                            {visitor.visitorName}
+                          </p>
+                          <p className="text-xs text-[#5A6872]">
+                            Flat {visitor.flatId?.flatNumber || "—"} •{" "}
+                            {visitor.visitorType}
+                          </p>
+                          <p className="mt-1 font-mono text-xs font-bold text-[#D96B43]">
+                            Code: {visitor.passCode}
+                          </p>
+                          {visitor.checkInAt && (
+                            <p className="mt-1 text-[11px] text-[#5A6872]">
+                              Check-in:{" "}
+                              <span className="font-medium text-[#18222B]">
+                                {new Date(visitor.checkInAt).toLocaleString()}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col items-end gap-2">
+                          <StatusBadge status={visitor.status} />
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyPass(visitor.passCode)}
+                            className="rounded-lg px-2.5 py-1 text-xs font-semibold text-white"
+                            style={{ backgroundColor: "var(--brand-secondary)" }}
+                          >
+                            Check Out
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
           )}
 
           {activeSection === "history" && (
