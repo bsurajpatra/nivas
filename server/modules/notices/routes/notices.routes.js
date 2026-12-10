@@ -9,6 +9,7 @@ import {
   createNotice,
   deleteNotice,
   listNotices,
+  markNoticeAsRead,
   updateNotice,
   updateNoticeVisibility,
 } from "../controllers/noticeController.js";
@@ -22,6 +23,12 @@ router.get(
   listNotices
 );
 router.post("/", authenticate, authorizeRoles("admin"), createNotice);
+router.patch(
+  "/:id/read",
+  authenticate,
+  authorizeRoles("resident", "admin", "technician", "guard"),
+  markNoticeAsRead
+);
 router.patch("/:id", authenticate, authorizeRoles("admin"), updateNotice);
 router.patch(
   "/:id/visibility",

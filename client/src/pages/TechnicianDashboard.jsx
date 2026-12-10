@@ -39,6 +39,8 @@ export default function TechnicianDashboard() {
     ["Resolved", "Verified"].includes(t.status)
   );
 
+  const unreadNoticesCount = notices.filter((n) => !n.isRead).length;
+
   const navItems = [
     {
       id: "queue",
@@ -56,7 +58,7 @@ export default function TechnicianDashboard() {
       id: "notices",
       label: "Notices",
       icon: Bell,
-      badgeCount: notices.length,
+      badgeCount: unreadNoticesCount,
     },
   ];
 
@@ -143,6 +145,12 @@ export default function TechnicianDashboard() {
     }
   };
 
+  const handleNoticeRead = (updatedNotice) => {
+    setNotices((prev) =>
+      prev.map((n) => (n._id === updatedNotice._id ? updatedNotice : n))
+    );
+  };
+
   const displayedTickets =
     activeSection === "queue" ? activeTickets : completedTickets;
 
@@ -171,10 +179,7 @@ export default function TechnicianDashboard() {
           {activeSection === "profile" ? (
             <ProfilePanel />
           ) : activeSection === "notices" ? (
-            <NoticeFeed
-              notices={notices}
-              subtitle="Society-wide and staff-targeted published notices"
-            />
+            <NoticeFeed notices={notices} onNoticeRead={handleNoticeRead} />
           ) : displayedTickets.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DBD0] bg-white p-6 text-sm text-[#5A6872]">
               {activeSection === "queue"

@@ -86,7 +86,15 @@ export async function listNotices(req, res, next) {
       .populate("createdBy", "name role")
       .sort({ pinned: -1, createdAt: -1 });
 
-    return res.status(200).json({ success: true, notices });
+    const enrichedNotices = notices.map((doc) => {
+      const obj = doc.toObject();
+      const isRead =
+        Array.isArray(obj.readBy) &&
+        obj.readBy.some((uid) => String(uid) === String(req.user.id));
+      return { ...obj, isRead };
+    });
+
+    return res.status(200).json({ success: true, notices: enrichedNotices });
   } catch (err) {
     return next(err);
   }
@@ -208,6 +216,34 @@ export async function updateNotice(req, res, next) {
  */
 export async function updateNoticeVisibility(req, res, next) {
   return updateNotice(req, res, next);
+}
+
+/**
+ * PATCH /api/notices/:id/read (all authenticated roles)
+ * Idempotently records the requesting user's ID in readBy so read state persists.
+ */
+export async function markNoticeAsRead(req, res, next) {
+  try {
+    const notice = await Notice.findByIdAndUpdate(
+      req.params.id,
+      { $addToSet: { readBy: req.user.id } },
+      { returnDocument: "after" }
+    ).populate("createdBy", "name role");
+
+    if (!notice) {
+      return res.status(404).json({
+        success: false,
+        message: "Notice not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      notice: { ...notice.toObject(), isRead: true },
+    });
+  } catch (err) {
+    return next(err);
+  }
 }
 
 /**

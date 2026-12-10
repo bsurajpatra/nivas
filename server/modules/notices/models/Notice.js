@@ -64,6 +64,13 @@ const noticeSchema = new mongoose.Schema(
       ref: "User",
       required: [true, "Author reference is required"],
     },
+    // Tracks user IDs who have explicitly marked this notice as read.
+    readBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
   },
   { timestamps: true }
 );

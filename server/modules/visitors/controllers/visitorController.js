@@ -94,6 +94,45 @@ export async function listVisitorPasses(req, res, next) {
 }
 
 /**
+ * GET /api/visitors/lookup/:passCode (guard or admin)
+ * Fetches visitor pass details by 6-digit code without mutating check-in/out state
+ * (except marking an elapsed Expected pass as Expired).
+ */
+export async function lookupVisitorPass(req, res, next) {
+  try {
+    const rawCode = req.params?.passCode;
+    const passCode = typeof rawCode === "string" ? rawCode.trim() : "";
+
+    if (!/^\d{6}$/.test(passCode)) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid 6-digit passCode is required.",
+      });
+    }
+
+    const pass = await VisitorPass.findOne({ passCode }).populate(
+      "flatId",
+      "block flatNumber"
+    );
+    if (!pass) {
+      return res.status(404).json({
+        success: false,
+        message: "Visitor pass not found for this code.",
+      });
+    }
+
+    if (pass.status === "Expected" && new Date() > pass.validUntil) {
+      pass.status = "Expired";
+      await pass.save();
+    }
+
+    return res.status(200).json({ success: true, pass });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
  * POST /api/visitors/verify (guard or admin)
  * Checks in an Expected pass (within validity window) or checks out a Checked In pass.
  */

@@ -63,6 +63,8 @@ export default function ResidentDashboard() {
     (item) => String(item.status).toLowerCase() !== "paid"
   ).length;
 
+  const unreadNoticesCount = notices.filter((n) => !n.isRead).length;
+
   // Separate sidebar items for Amenities, Tickets, Visitor Passes, Dues, and Notices.
   const navItems = [
     { id: "bookings", label: "Amenities", icon: Calendar },
@@ -83,7 +85,7 @@ export default function ResidentDashboard() {
       id: "notices",
       label: "Notices",
       icon: Bell,
-      badgeCount: notices.length,
+      badgeCount: unreadNoticesCount,
     },
   ];
 
@@ -293,6 +295,12 @@ export default function ResidentDashboard() {
         message: err.response?.data?.message || "Payment failed.",
       });
     }
+  };
+
+  const handleNoticeRead = (updatedNotice) => {
+    setNotices((prev) =>
+      prev.map((n) => (n._id === updatedNotice._id ? updatedNotice : n))
+    );
   };
 
   const selectedAmenity = amenities.find((a) => a._id === selectedAmenityId);
@@ -677,10 +685,7 @@ export default function ResidentDashboard() {
           )}
 
           {activeTab === "notices" && (
-            <NoticeFeed
-              notices={notices}
-              subtitle="Society-wide and resident-targeted published notices"
-            />
+            <NoticeFeed notices={notices} onNoticeRead={handleNoticeRead} />
           )}
 
           {activeTab === "profile" && <ProfilePanel />}

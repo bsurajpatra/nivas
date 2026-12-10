@@ -7,6 +7,7 @@ import authorizeRoles from "../../../middleware/rbac.js";
 import {
   createVisitorPass,
   listVisitorPasses,
+  lookupVisitorPass,
   verifyVisitorPass,
 } from "../controllers/visitorController.js";
 
@@ -23,6 +24,12 @@ router.post(
   authenticate,
   authorizeRoles("resident"),
   createVisitorPass
+);
+router.get(
+  "/lookup/:passCode",
+  authenticate,
+  authorizeRoles("guard", "admin"),
+  lookupVisitorPass
 );
 router.post(
   "/verify",
