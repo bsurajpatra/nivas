@@ -1,16 +1,15 @@
 /**
  * Admin Society Flats page component.
- * Lists and filters apartment units (without sqFt), supports Single / Bulk / CSV
- * flat creation and editing via FlatModal, and lets admins invite residents
- * directly into a selected flat via MemberInviteModal.
+ * Lists and filters apartment units with server-side pagination + infinite scroll,
+ * and supports Single / Bulk / CSV flat creation and editing via FlatModal.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Plus, Settings2 } from "lucide-react";
 import apiClient from "../api/client";
-import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
+import { useServerFeed } from "../hooks/useServerFeed";
 import DottedLoader from "./DottedLoader";
 import FlatModal, { OCCUPANCY_STATUS_OPTIONS } from "./FlatModal";
-import SearchBar, { matchesSearchQuery } from "./SearchBar";
+import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
 export default function FlatsManager({
@@ -18,8 +17,6 @@ export default function FlatsManager({
   onFeedback,
   onClearFeedback,
 }) {
-  const [allFlats, setAllFlats] = useState([]);
-  const [loadingFlats, setLoadingFlats] = useState(true);
   const [flatSearch, setFlatSearch] = useState("");
   const [flatOccupancyFilter, setFlatOccupancyFilter] = useState("");
   const [flatActiveFilter, setFlatActiveFilter] = useState("active");
@@ -27,63 +24,18 @@ export default function FlatsManager({
   const [isFlatCreateOpen, setIsFlatCreateOpen] = useState(false);
   const [editingFlat, setEditingFlat] = useState(null);
 
-  const loadFlats = useCallback(async () => {
-    try {
-      setLoadingFlats(true);
-      const { data } = await apiClient.get("/auth/flats", {
-        params: { includeInactive: "true" },
-      });
-      const fetchedFlats = data?.flats || [];
-      setAllFlats(fetchedFlats);
-      setEditingFlat((prev) =>
-        prev
-          ? fetchedFlats.find((f) => f._id === prev._id) || prev
-          : null
-      );
-    } catch (err) {
-      onFeedback?.({
-        type: "error",
-        message: extractErrorMessage(err, "Unable to load society flats."),
-      });
-    } finally {
-      setLoadingFlats(false);
-    }
-  }, [onFeedback]);
-
-  useEffect(() => {
-    loadFlats();
-  }, [loadFlats]);
-
-  const filteredFlats = useMemo(() => {
-    return allFlats.filter((flat) => {
-      if (flatActiveFilter === "active" && flat.isActive === false) {
-        return false;
-      }
-      if (flatActiveFilter === "inactive" && flat.isActive !== false) {
-        return false;
-      }
-      if (
-        flatOccupancyFilter &&
-        flat.occupancyStatus !== flatOccupancyFilter
-      ) {
-        return false;
-      }
-      if (flatSearch.trim()) {
-        const residentText = (flat.residents || [])
-          .map((r) => `${r.name} ${r.email}`)
-          .join(" ");
-        return matchesSearchQuery(flatSearch, [
-          flat.block,
-          flat.flatNumber,
-          flat.ownerId?.name,
-          flat.ownerName,
-          flat.occupancyStatus,
-          residentText,
-        ]);
-      }
-      return true;
-    });
-  }, [allFlats, flatActiveFilter, flatOccupancyFilter, flatSearch]);
+  const flatsFeed = useServerFeed({
+    endpoint: "/auth/flats",
+    itemsKey: "flats",
+    search: flatSearch,
+    extraParams: {
+      status: flatActiveFilter,
+      ...(flatOccupancyFilter ? { occupancyStatus: flatOccupancyFilter } : {}),
+    },
+    pageSize: 5,
+    errorMessage: "Unable to load society flats.",
+    onError: (message) => onFeedback?.({ type: "error", message }),
+  });
 
   const handleCreateSingleFlat = async (payload) => {
     onClearFeedback?.();
@@ -92,7 +44,7 @@ export default function FlatsManager({
       type: "success",
       message: `Flat ${payload.flatNumber} created.`,
     });
-    await loadFlats();
+    flatsFeed.refresh();
     onDataMutated?.();
   };
 
@@ -105,7 +57,7 @@ export default function FlatsManager({
         data.skippedCount ? ` (${data.skippedCount} existing skipped)` : ""
       }.`,
     });
-    await loadFlats();
+    flatsFeed.refresh();
     onDataMutated?.();
   };
 
@@ -116,16 +68,21 @@ export default function FlatsManager({
       type: "success",
       message: "Flat details updated.",
     });
-    await loadFlats();
+    flatsFeed.refresh();
     onDataMutated?.();
   };
+
+  const totalFlatsCount =
+    typeof flatsFeed.counts?.totalCount === "number"
+      ? flatsFeed.counts.totalCount
+      : flatsFeed.items.length;
 
   return (
     <>
       <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
         <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <h2 className="shrink-0 text-base font-bold text-[#18222B]">
-            Society Flats ({allFlats.length})
+            Society Flats ({totalFlatsCount})
           </h2>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-center">
@@ -201,97 +158,105 @@ export default function FlatsManager({
           )}
         </div>
 
-        {loadingFlats ? (
+        {flatsFeed.isInitialLoading && flatsFeed.items.length === 0 ? (
           <DottedLoader label="Loading society flats..." />
-        ) : filteredFlats.length === 0 ? (
+        ) : flatsFeed.items.length === 0 ? (
           <p className="text-sm text-[#5A6872]">
             No flats match your current filters. Use{" "}
             <strong>Add / Import Flats</strong> to set up apartment units.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
-            <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
-              <thead className="bg-[#FAF8F4]">
-                <tr>
-                  <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Block & Flat
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Owner
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Occupant
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Occupancy
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Status
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2DBD0] bg-white">
-                {filteredFlats.map((flat) => {
-                  const activeResidents = (flat.residents || []).filter(
-                    (r) => r.isActive !== false
-                  );
-                  return (
-                    <tr
-                      key={flat._id}
-                      className="transition hover:bg-[#FAF8F4]/75"
-                    >
-                      <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#18222B]">
-                        Block {flat.block} • {flat.flatNumber}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                        {flat.ownerId?.name || flat.ownerName || "—"}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                        {activeResidents.length === 0
-                          ? "Unassigned"
-                          : activeResidents
-                              .map(
-                                (resident) =>
-                                  `${resident.name}${
-                                    resident.invitePending ? " (Pending)" : ""
-                                  }`
-                              )
-                              .join(", ")}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge
-                          status={flat.occupancyStatus || "Vacant"}
-                        />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge
-                          status={
-                            flat.isActive === false ? "Inactive" : "Active"
-                          }
-                        />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setEditingFlat(flat)}
-                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
-                          style={{
-                            backgroundColor: "var(--brand-secondary)",
-                          }}
-                        >
-                          <Settings2 className="h-3.5 w-3.5" />
-                          Manage
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+              <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+                <thead className="bg-[#FAF8F4]">
+                  <tr>
+                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Block & Flat
+                    </th>
+                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Owner
+                    </th>
+                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Occupant
+                    </th>
+                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Occupancy
+                    </th>
+                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Status
+                    </th>
+                    <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                  {flatsFeed.items.map((flat) => {
+                    const activeResidents = (flat.residents || []).filter(
+                      (r) => r.isActive !== false
+                    );
+                    return (
+                      <tr
+                        key={flat._id}
+                        className="transition hover:bg-[#FAF8F4]/75"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#18222B]">
+                          Block {flat.block} • {flat.flatNumber}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                          {flat.ownerId?.name || flat.ownerName || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                          {activeResidents.length === 0
+                            ? "Unassigned"
+                            : activeResidents
+                                .map(
+                                  (resident) =>
+                                    `${resident.name}${
+                                      resident.invitePending ? " (Pending)" : ""
+                                    }`
+                                )
+                                .join(", ")}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <StatusBadge
+                            status={flat.occupancyStatus || "Vacant"}
+                          />
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <StatusBadge
+                            status={
+                              flat.isActive === false ? "Inactive" : "Active"
+                            }
+                          />
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setEditingFlat(flat)}
+                            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
+                            style={{
+                              backgroundColor: "var(--brand-secondary)",
+                            }}
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                            Manage
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {(flatsFeed.hasMore || flatsFeed.isLoadingMore) && (
+              <div ref={flatsFeed.sentinelRef}>
+                <DottedLoader />
+              </div>
+            )}
+          </>
         )}
       </section>
 

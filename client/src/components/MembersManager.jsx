@@ -47,7 +47,7 @@ export default function MembersManager({
       ...(memberRoleFilter ? { role: memberRoleFilter } : {}),
       ...(memberStatusFilter ? { status: memberStatusFilter } : {}),
     },
-    pageSize: 10,
+    pageSize: 5,
     errorMessage: "Unable to load society members.",
     onError: (message) => onFeedback?.({ type: "error", message }),
   });
@@ -224,19 +224,18 @@ export default function MembersManager({
                           : "Active";
 
                     const flatText = member.flatId?.flatNumber
-                      ? `Block ${member.flatId.block} • ${member.flatId.flatNumber}${
-                          member.residencyType
-                            ? ` (${member.residencyType})`
-                            : ""
-                        }`
+                      ? `Block ${member.flatId.block} • ${member.flatId.flatNumber}${member.residencyType
+                        ? ` (${member.residencyType})`
+                        : ""
+                      }`
                       : "—";
 
                     const departmentText =
                       member.role === "resident"
                         ? "—"
                         : member.department ||
-                          STAFF_ASSIGNMENT_LABELS[member.role] ||
-                          "—";
+                        STAFF_ASSIGNMENT_LABELS[member.role] ||
+                        "—";
 
                     return (
                       <tr

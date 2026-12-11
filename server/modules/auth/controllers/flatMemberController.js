@@ -44,14 +44,26 @@ async function resolveInvitingActor(userId) {
 
 /**
  * GET /api/auth/flats (admin or guard)
- * Lists active flats sorted by block & flatNumber; admins can pass ?includeInactive=true
- * and receive linked resident summaries per flat.
+ * Lists flats sorted by block & flatNumber; supports server-side filtering
+ * (`status`, `includeInactive`, `occupancyStatus`, `block`, `search`) and optional pagination.
  */
 export async function listFlats(req, res, next) {
   try {
-    const includeInactive =
-      req.user.role === "admin" && req.query.includeInactive === "true";
-    const match = includeInactive ? {} : { isActive: { $ne: false } };
+    const isAdmin = req.user.role === "admin";
+    const status = typeof req.query.status === "string" ? req.query.status : "";
+    const includeInactive = isAdmin && req.query.includeInactive === "true";
+    const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
+
+    const match = {};
+    if (!isAdmin) {
+      match.isActive = { $ne: false };
+    } else if (status === "inactive") {
+      match.isActive = false;
+    } else if (status === "active") {
+      match.isActive = { $ne: false };
+    } else if (status !== "all" && !includeInactive) {
+      match.isActive = { $ne: false };
+    }
 
     if (req.query.occupancyStatus) {
       if (!FLAT_OCCUPANCY_STATUSES.includes(req.query.occupancyStatus)) {
@@ -67,48 +79,123 @@ export async function listFlats(req, res, next) {
       match.block = req.query.block.trim();
     }
 
-    const search =
+    const pipeline = [{ $match: match }];
+
+    if (isAdmin) {
+      pipeline.push(
+        {
+          $lookup: {
+            from: "users",
+            localField: "ownerId",
+            foreignField: "_id",
+            as: "ownerDoc",
+            pipeline: [
+              { $project: { _id: 1, name: 1, email: 1, role: 1, isActive: 1 } },
+            ],
+          },
+        },
+        {
+          $lookup: {
+            from: "users",
+            localField: "_id",
+            foreignField: "flatId",
+            as: "residents",
+            pipeline: [
+              { $sort: { name: 1 } },
+              {
+                $project: {
+                  _id: 1,
+                  name: 1,
+                  email: 1,
+                  phone: 1,
+                  role: 1,
+                  residencyType: 1,
+                  isActive: 1,
+                  invitePending: 1,
+                  flatId: 1,
+                },
+              },
+            ],
+          },
+        },
+        {
+          $addFields: {
+            ownerId: { $ifNull: [{ $arrayElemAt: ["$ownerDoc", 0] }, null] },
+          },
+        },
+        {
+          $project: {
+            ownerDoc: 0,
+          },
+        }
+      );
+    } else {
+      pipeline.push({
+        $project: {
+          _id: 1,
+          block: 1,
+          flatNumber: 1,
+          ownerId: 1,
+          ownerName: 1,
+          occupancyStatus: 1,
+          isActive: 1,
+          createdAt: 1,
+        },
+      });
+    }
+
+    const trimmedSearch =
       typeof req.query.search === "string" ? req.query.search.trim() : "";
-    if (search) {
-      const regex = new RegExp(escapeRegex(search), "i");
-      match.$or = [{ block: regex }, { flatNumber: regex }, { ownerName: regex }];
-    }
-
-    const flats = await Flat.find(match)
-      .select("_id block flatNumber ownerId ownerName occupancyStatus isActive createdAt")
-      .populate("ownerId", "_id name email role isActive")
-      .sort({ block: 1, flatNumber: 1 })
-      .lean();
-
-    if (req.user.role !== "admin" || flats.length === 0) {
-      return res.status(200).json({ success: true, flats });
-    }
-
-    const flatIds = flats.map((f) => f._id);
-    const residents = await User.find({
-      flatId: { $in: flatIds },
-    })
-      .select(
-        "_id name email phone role residencyType isActive invitePending flatId"
-      )
-      .sort({ name: 1 })
-      .lean();
-
-    const residentsByFlat = new Map();
-    for (const resident of residents) {
-      const key = resident.flatId.toString();
-      if (!residentsByFlat.has(key)) {
-        residentsByFlat.set(key, []);
+    if (trimmedSearch) {
+      const regex = new RegExp(escapeRegex(trimmedSearch), "i");
+      const searchClauses = [
+        { block: regex },
+        { flatNumber: regex },
+        { ownerName: regex },
+        { occupancyStatus: regex },
+      ];
+      if (isAdmin) {
+        searchClauses.push(
+          { "ownerId.name": regex },
+          { "residents.name": regex },
+          { "residents.email": regex }
+        );
       }
-      residentsByFlat.get(key).push(resident);
+      pipeline.push({ $match: { $or: searchClauses } });
     }
 
-    const enrichedFlats = flats.map((flat) => ({
-      ...flat,
-      residents: residentsByFlat.get(flat._id.toString()) || [],
-    }));
+    pipeline.push({ $sort: { block: 1, flatNumber: 1 } });
 
-    return res.status(200).json({ success: true, flats: enrichedFlats });
+    let flats = [];
+    let pagination = null;
+
+    if (isPaginated) {
+      pipeline.push({
+        $facet: {
+          items: [{ $skip: skip }, { $limit: limit }],
+          totalCount: [{ $count: "count" }],
+        },
+      });
+      const [result] = await Flat.aggregate(pipeline);
+      flats = result?.items || [];
+      const totalItems = result?.totalCount?.[0]?.count || 0;
+      pagination = buildPaginationMeta(totalItems, page, limit);
+    } else {
+      flats = await Flat.aggregate(pipeline);
+    }
+
+    let counts = undefined;
+    if (isAdmin) {
+      const totalCount = await Flat.countDocuments();
+      counts = { totalCount };
+    }
+
+    return res.status(200).json({
+      success: true,
+      flats,
+      ...(counts ? { counts } : {}),
+      pagination,
+    });
   } catch (err) {
     return next(err);
   }
