@@ -233,6 +233,124 @@ function resolveOccupantResidencyType({
   return "Tenant";
 }
 
+function isSameUserAccount(firstUser, secondUser) {
+  if (!firstUser || !secondUser) return false;
+  if (firstUser._id && secondUser._id) {
+    if (String(firstUser._id) === String(secondUser._id)) {
+      return true;
+    }
+  }
+  if (firstUser.email && secondUser.email) {
+    return (
+      String(firstUser.email).trim().toLowerCase() ===
+      String(secondUser.email).trim().toLowerCase()
+    );
+  }
+  return false;
+}
+
+function dispatchFlatAssignedMails({
+  flat,
+  ownerAccount,
+  occupantAccount,
+  issuedBy,
+}) {
+  if (!occupantAccount) return;
+
+  const flatLabel = formatFlatLabel(flat);
+  const sameAsOwner = isSameUserAccount(ownerAccount, occupantAccount);
+  const ownerDisplayName = ownerAccount?.name || flat.ownerName || "";
+
+  if (sameAsOwner) {
+    if (ownerAccount?.isActive !== false && ownerAccount?.email) {
+      emitMailEvent(MAIL_EVENTS.FLAT_OCCUPANT_ASSIGNED, {
+        to: ownerAccount.email,
+        name: ownerAccount.name,
+        recipientKind: "owner_and_occupant",
+        flatLabel,
+        occupancyStatus: flat.occupancyStatus,
+        ownerName: ownerDisplayName,
+        occupantName: occupantAccount.name,
+        issuedBy,
+      });
+    }
+    return;
+  }
+
+  if (occupantAccount?.isActive !== false && occupantAccount?.email) {
+    emitMailEvent(MAIL_EVENTS.FLAT_OCCUPANT_ASSIGNED, {
+      to: occupantAccount.email,
+      name: occupantAccount.name,
+      recipientKind: "occupant",
+      flatLabel,
+      occupancyStatus: flat.occupancyStatus,
+      ownerName: ownerDisplayName,
+      occupantName: occupantAccount.name,
+      issuedBy,
+    });
+  }
+
+  if (ownerAccount?.isActive !== false && ownerAccount?.email) {
+    emitMailEvent(MAIL_EVENTS.FLAT_OCCUPANT_ASSIGNED, {
+      to: ownerAccount.email,
+      name: ownerAccount.name,
+      recipientKind: "owner",
+      flatLabel,
+      occupancyStatus: flat.occupancyStatus,
+      ownerName: ownerDisplayName,
+      occupantName: occupantAccount.name,
+      issuedBy,
+    });
+  }
+}
+
+function dispatchFlatVacatedMails({
+  flat,
+  ownerAccount,
+  vacatedOccupants = [],
+  issuedBy,
+}) {
+  const flatLabel = formatFlatLabel(flat);
+  const ownerDisplayName = ownerAccount?.name || flat.ownerName || "";
+  const ownerAlreadyNotified = vacatedOccupants.some((occ) =>
+    isSameUserAccount(occ, ownerAccount)
+  );
+
+  for (const occupant of vacatedOccupants) {
+    if (occupant?.isActive === false || !occupant?.email) continue;
+    const sameAsOwner = isSameUserAccount(occupant, ownerAccount);
+    emitMailEvent(MAIL_EVENTS.FLAT_VACATED, {
+      to: occupant.email,
+      name: occupant.name,
+      recipientKind: sameAsOwner ? "owner_and_occupant" : "occupant",
+      flatLabel,
+      ownerName: ownerDisplayName,
+      previousOccupantName: occupant.name,
+      issuedBy,
+    });
+  }
+
+  if (
+    !ownerAlreadyNotified &&
+    ownerAccount?.isActive !== false &&
+    ownerAccount?.email
+  ) {
+    const previousNames = vacatedOccupants
+      .map((u) => u.name)
+      .filter(Boolean)
+      .join(", ");
+    emitMailEvent(MAIL_EVENTS.FLAT_VACATED, {
+      to: ownerAccount.email,
+      name: ownerAccount.name,
+      recipientKind: "owner",
+      flatLabel,
+      ownerName: ownerDisplayName,
+      previousOccupantName: previousNames,
+      issuedBy,
+    });
+  }
+}
+
 /**
  * POST /api/auth/flats (admin)
  * Creates a single society flat record (no sqFt required).
@@ -329,6 +447,14 @@ export async function createFlat(req, res, next) {
         occupancyStatus: flat.occupancyStatus,
       });
       await resolvedOccupant.save();
+
+      const issuedBy = await resolveInvitingActor(req.user.id);
+      dispatchFlatAssignedMails({
+        flat,
+        ownerAccount: resolvedOwner,
+        occupantAccount: resolvedOccupant,
+        issuedBy,
+      });
     }
 
     return res.status(201).json({ success: true, flat });
@@ -517,6 +643,8 @@ export async function updateFlat(req, res, next) {
       });
     }
 
+    const previousOccupancyStatus = flat.occupancyStatus;
+
     const {
       block,
       flatNumber,
@@ -628,7 +756,18 @@ export async function updateFlat(req, res, next) {
 
     await flat.save();
 
+    const ownerAccount =
+      resolvedOwner ||
+      (flat.ownerId
+        ? await User.findById(flat.ownerId).select("_id name email isActive")
+        : null);
+
+    let previousOccupants = [];
     if (shouldSyncOccupant) {
+      previousOccupants = await User.find({ flatId: flat._id })
+        .select("_id name email isActive")
+        .lean();
+
       if (targetOccupant) {
         await User.updateMany(
           { flatId: flat._id, _id: { $ne: targetOccupant._id } },
@@ -647,6 +786,56 @@ export async function updateFlat(req, res, next) {
           { flatId: flat._id },
           { $set: { flatId: null, residencyType: "" } }
         );
+      }
+
+      const removedOccupants = previousOccupants.filter(
+        (prev) =>
+          !targetOccupant || String(prev._id) !== String(targetOccupant._id)
+      );
+      const newlyAssignedOccupant =
+        Boolean(targetOccupant) &&
+        !previousOccupants.some(
+          (prev) => String(prev._id) === String(targetOccupant._id)
+        );
+      const vacatedToEmpty =
+        (markedVacant && previousOccupancyStatus !== "Vacant") ||
+        (!targetOccupant && previousOccupants.length > 0);
+
+      if (vacatedToEmpty || newlyAssignedOccupant) {
+        const issuedBy = await resolveInvitingActor(req.user.id);
+        if (vacatedToEmpty) {
+          dispatchFlatVacatedMails({
+            flat,
+            ownerAccount,
+            vacatedOccupants: removedOccupants,
+            issuedBy,
+          });
+        } else if (newlyAssignedOccupant) {
+          const flatLabel = formatFlatLabel(flat);
+          for (const prevOcc of removedOccupants) {
+            if (
+              prevOcc?.isActive !== false &&
+              prevOcc?.email &&
+              !isSameUserAccount(prevOcc, ownerAccount)
+            ) {
+              emitMailEvent(MAIL_EVENTS.FLAT_VACATED, {
+                to: prevOcc.email,
+                name: prevOcc.name,
+                recipientKind: "occupant",
+                flatLabel,
+                ownerName: ownerAccount?.name || flat.ownerName || "",
+                previousOccupantName: prevOcc.name,
+                issuedBy,
+              });
+            }
+          }
+          dispatchFlatAssignedMails({
+            flat,
+            ownerAccount,
+            occupantAccount: targetOccupant,
+            issuedBy,
+          });
+        }
       }
     }
 

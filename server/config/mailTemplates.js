@@ -753,6 +753,165 @@ export function passwordSetupSuccessTemplate({ name, role, loginUrl }) {
   };
 }
 
+/**
+ * Sent when an occupant is assigned to a flat (to both owner & occupant, or once to owner if same).
+ */
+export function flatOccupantAssignedTemplate({
+  name,
+  recipientKind = "occupant",
+  flatLabel,
+  occupancyStatus,
+  ownerName = "",
+  occupantName = "",
+  issuedBy,
+  portalUrl,
+}) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const safePortalUrl = portalUrl ? escapeHtml(portalUrl) : "";
+  const isOwnerOnlySame = recipientKind === "owner_and_occupant";
+  const isOwnerNotice = recipientKind === "owner";
+
+  let subject = `Flat Assigned — ${flatLabel}`;
+  let heading = "Flat Assignment Confirmed";
+  let summaryLine = `You have been assigned as the Occupant for ${flatLabel} (${occupancyStatus}).`;
+
+  if (isOwnerOnlySame) {
+    summaryLine = `You have been assigned as both the Owner and Occupant for ${flatLabel} (${occupancyStatus}).`;
+  } else if (isOwnerNotice) {
+    subject = `Occupant Assigned to ${flatLabel}`;
+    heading = "Flat Occupant Updated";
+    summaryLine = `${occupantName || "A member"} has been assigned as the Occupant for your flat ${flatLabel} (${occupancyStatus}).`;
+  }
+
+  const accessNote = isOwnerNotice
+    ? "Flat-linked resident portal features (bookings, maintenance tickets, visitor passes, and dues) remain tied to the assigned occupant profile."
+    : "Flat-linked resident portal features for this unit are now active on your profile.";
+
+  return {
+    subject,
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      summaryLine,
+      !isOwnerNotice && !isOwnerOnlySame && ownerName
+        ? `- Property Owner: ${ownerName}`
+        : "",
+      accessNote,
+      issuedBy ? `Updated by: ${formatActorLabel(issuedBy)}` : "",
+      portalUrl ? `Visit Nivas Portal: ${portalUrl}` : "",
+      "",
+      "— Nivas",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: simpleEmailHtml(
+      heading,
+      `
+        <p>Hi ${safeName},</p>
+        <p>${escapeHtml(summaryLine)}</p>
+        ${
+          !isOwnerNotice && !isOwnerOnlySame && ownerName
+            ? `<p><strong>Property Owner:</strong> ${escapeHtml(ownerName)}</p>`
+            : ""
+        }
+        <p>${escapeHtml(accessNote)}</p>
+        ${
+          issuedBy
+            ? `<p style="font-size: 13px; color: #555555;">Updated by: ${escapeHtml(formatActorLabel(issuedBy))}</p>`
+            : ""
+        }
+        ${
+          safePortalUrl
+            ? `<p><a href="${safePortalUrl}">Open Nivas Portal</a></p>`
+            : ""
+        }
+      `
+    ),
+  };
+}
+
+/**
+ * Sent when a flat is marked Vacant or an occupant is unassigned from the flat.
+ */
+export function flatVacatedTemplate({
+  name,
+  recipientKind = "occupant",
+  flatLabel,
+  ownerName = "",
+  previousOccupantName = "",
+  issuedBy,
+  portalUrl,
+}) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const safePortalUrl = portalUrl ? escapeHtml(portalUrl) : "";
+  const isOwnerOnlySame = recipientKind === "owner_and_occupant";
+  const isOwnerNotice = recipientKind === "owner";
+
+  let subject = `Flat Vacated — ${flatLabel}`;
+  let heading = "Flat Occupancy Updated";
+  let summaryLine = `You have been unassigned from ${flatLabel} as the unit has been marked Vacant.`;
+
+  if (isOwnerOnlySame) {
+    subject = `Flat Marked Vacant — ${flatLabel}`;
+    heading = "Flat Marked Vacant";
+    summaryLine = `Your flat ${flatLabel} has been marked as Vacant and your occupant assignment has been removed.`;
+  } else if (isOwnerNotice) {
+    subject = `Flat Marked Vacant — ${flatLabel}`;
+    heading = "Flat Marked Vacant";
+    summaryLine = previousOccupantName
+      ? `Your flat ${flatLabel} has been marked as Vacant and previous occupant ${previousOccupantName} has been unassigned.`
+      : `Your flat ${flatLabel} has been marked as Vacant.`;
+  }
+
+  const accessNote = isOwnerNotice
+    ? ownerName
+      ? `Ownership details for ${ownerName} remain recorded on this unit.`
+      : ""
+    : "Flat-linked resident portal actions for this unit are no longer active on your profile.";
+
+  return {
+    subject,
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      summaryLine,
+      accessNote,
+      !isOwnerNotice && !isOwnerOnlySame && ownerName
+        ? `- Property Owner: ${ownerName}`
+        : "",
+      issuedBy ? `Updated by: ${formatActorLabel(issuedBy)}` : "",
+      portalUrl ? `Visit Nivas Portal: ${portalUrl}` : "",
+      "",
+      "— Nivas",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: simpleEmailHtml(
+      heading,
+      `
+        <p>Hi ${safeName},</p>
+        <p>${escapeHtml(summaryLine)}</p>
+        ${accessNote ? `<p>${escapeHtml(accessNote)}</p>` : ""}
+        ${
+          !isOwnerNotice && !isOwnerOnlySame && ownerName
+            ? `<p><strong>Property Owner:</strong> ${escapeHtml(ownerName)}</p>`
+            : ""
+        }
+        ${
+          issuedBy
+            ? `<p style="font-size: 13px; color: #555555;">Updated by: ${escapeHtml(formatActorLabel(issuedBy))}</p>`
+            : ""
+        }
+        ${
+          safePortalUrl
+            ? `<p><a href="${safePortalUrl}">Open Nivas Portal</a></p>`
+            : ""
+        }
+      `
+    ),
+  };
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
@@ -760,6 +919,8 @@ export const mailTemplates = Object.freeze({
   accountDeactivated: accountDeactivatedTemplate,
   passwordResetSuccess: passwordResetSuccessTemplate,
   passwordSetupSuccess: passwordSetupSuccessTemplate,
+  flatOccupantAssigned: flatOccupantAssignedTemplate,
+  flatVacated: flatVacatedTemplate,
   visitorPassCreated: visitorPassCreatedTemplate,
   visitorCheckedIn: visitorCheckedInTemplate,
   visitorCheckedOut: visitorCheckedOutTemplate,

@@ -28,6 +28,8 @@ export const MAIL_EVENTS = Object.freeze({
   BOOKING_CONFIRMED: "mail:bookingConfirmed",
   BOOKING_CANCELLED_BY_ADMIN: "mail:bookingCancelledByAdmin",
   BOOKING_RESCHEDULED: "mail:bookingRescheduled",
+  FLAT_OCCUPANT_ASSIGNED: "mail:flatOccupantAssigned",
+  FLAT_VACATED: "mail:flatVacated",
 });
 
 const mailTransporter = nodemailer.createTransport({
@@ -252,6 +254,26 @@ const MAIL_BUILDERS = Object.freeze({
       );
     }
     return mailTemplates.bookingRescheduled(payload);
+  },
+  [MAIL_EVENTS.FLAT_OCCUPANT_ASSIGNED]: (payload) => {
+    if (!payload?.flatLabel) {
+      throw new Error(
+        "flatLabel is required for flatOccupantAssigned mail event."
+      );
+    }
+    return mailTemplates.flatOccupantAssigned({
+      ...payload,
+      portalUrl: env.clientUrl,
+    });
+  },
+  [MAIL_EVENTS.FLAT_VACATED]: (payload) => {
+    if (!payload?.flatLabel) {
+      throw new Error("flatLabel is required for flatVacated mail event.");
+    }
+    return mailTemplates.flatVacated({
+      ...payload,
+      portalUrl: env.clientUrl,
+    });
   },
 });
 
