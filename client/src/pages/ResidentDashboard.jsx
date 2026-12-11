@@ -8,6 +8,7 @@ import {
   Bell,
   Calendar,
   CheckCircle2,
+  Home,
   Plus,
   Receipt,
   ShieldCheck,
@@ -31,6 +32,7 @@ import TicketModal from "../components/TicketModal";
 import TicketTable from "../components/TicketTable";
 import VisitorPassManager from "../components/VisitorPassManager";
 import apiClient from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -39,6 +41,9 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useServerFeed } from "../hooks/useServerFeed";
 
 export default function ResidentDashboard() {
+  const { user } = useAuth();
+  const hasFlat = Boolean(user?.flatId);
+
   const [activeTab, setActiveTab] = useState("bookings");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -62,7 +67,7 @@ export default function ResidentDashboard() {
     endpoint: "/bookings",
     itemsKey: "bookings",
     pageSize: 5,
-    enabled: activeTab === "bookings",
+    enabled: hasFlat && activeTab === "bookings",
     errorMessage: "Unable to load amenity bookings.",
     onError: (message) => setFeedback({ type: "error", message }),
   });
@@ -73,7 +78,7 @@ export default function ResidentDashboard() {
     search: ticketSearch,
     extraParams: buildTicketFilterParams(ticketFilters),
     pageSize: 5,
-    enabled: activeTab === "tickets",
+    enabled: hasFlat && activeTab === "tickets",
     errorMessage: "Unable to load maintenance tickets.",
     onError: (message) => setFeedback({ type: "error", message }),
     onCountsChange: (nextCounts) => {
@@ -119,33 +124,42 @@ export default function ResidentDashboard() {
 
   const loadDashboardData = useCallback(async () => {
     try {
-      const [amenitiesRes, ticketsRes, duesRes, noticesRes] =
-        await Promise.allSettled([
-          apiClient.get("/bookings/amenities"),
-          apiClient.get("/tickets", { params: { page: 1, limit: 1 } }),
-          apiClient.get("/dues"),
-          apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
-        ]);
+      const requests = [
+        apiClient.get("/bookings/amenities"),
+        apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
+        ...(hasFlat
+          ? [
+              apiClient.get("/tickets", { params: { page: 1, limit: 1 } }),
+              apiClient.get("/dues"),
+            ]
+          : []),
+      ];
 
-      if (amenitiesRes.status === "fulfilled") {
+      const results = await Promise.allSettled(requests);
+      const [amenitiesRes, noticesRes, ticketsRes, duesRes] = results;
+
+      if (amenitiesRes?.status === "fulfilled") {
         setAmenities(amenitiesRes.value.data?.amenities || []);
       }
-      if (ticketsRes.status === "fulfilled") {
-        setOpenTicketsCount(ticketsRes.value.data?.counts?.unverifiedCount || 0);
-      }
-      if (duesRes.status === "fulfilled") {
-        setDues(duesRes.value.data?.dues || []);
-      }
-      if (noticesRes.status === "fulfilled") {
+      if (noticesRes?.status === "fulfilled") {
         setUnreadNoticesCount(noticesRes.value.data?.counts?.unreadCount || 0);
       }
 
-      const firstRejected = [
-        amenitiesRes,
-        ticketsRes,
-        duesRes,
-        noticesRes,
-      ].find((res) => res.status === "rejected");
+      if (hasFlat) {
+        if (ticketsRes?.status === "fulfilled") {
+          setOpenTicketsCount(
+            ticketsRes.value.data?.counts?.unverifiedCount || 0
+          );
+        }
+        if (duesRes?.status === "fulfilled") {
+          setDues(duesRes.value.data?.dues || []);
+        }
+      } else {
+        setOpenTicketsCount(0);
+        setDues([]);
+      }
+
+      const firstRejected = results.find((res) => res.status === "rejected");
 
       if (firstRejected) {
         setFeedback({
@@ -165,7 +179,7 @@ export default function ResidentDashboard() {
         ),
       });
     }
-  }, [setFeedback]);
+  }, [hasFlat, setFeedback]);
 
   useEffect(() => {
     loadDashboardData();
@@ -263,6 +277,30 @@ export default function ResidentDashboard() {
             className="mb-5"
           />
 
+          {!hasFlat && (
+            <div
+              role="status"
+              className="mb-5 flex items-start gap-3 rounded-2xl border px-4 py-3.5 text-sm"
+              style={{
+                backgroundColor: "var(--status-warn-bg)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--status-warn-fg)",
+              }}
+            >
+              <Home className="mt-0.5 h-5 w-5 shrink-0" />
+              <div>
+                <p className="font-bold">Flat Assignment Pending</p>
+                <p className="mt-0.5 text-xs">
+                  Your account has not been assigned to a flat yet. Booking
+                  amenities, raising maintenance tickets, creating visitor
+                  passes, and viewing maintenance dues will unlock once the
+                  society administrator links your flat. You can still view
+                  Notices and update your Profile.
+                </p>
+              </div>
+            </div>
+          )}
+
           {activeTab === "bookings" && (
             <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
               <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -271,8 +309,9 @@ export default function ResidentDashboard() {
                 </h2>
                 <button
                   type="button"
+                  disabled={!hasFlat}
                   onClick={() => setIsBookAmenityModalOpen(true)}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                   style={{ backgroundColor: "var(--brand-primary)" }}
                 >
                   <Plus className="h-4 w-4" />
@@ -280,7 +319,12 @@ export default function ResidentDashboard() {
                 </button>
               </div>
 
-              {residentBookingsFeed.isInitialLoading &&
+              {!hasFlat ? (
+                <p className="text-sm text-[#5A6872]">
+                  A flat assignment is required before you can book or manage
+                  amenity slots.
+                </p>
+              ) : residentBookingsFeed.isInitialLoading &&
               residentBookingsFeed.items.length === 0 ? (
                 <DottedLoader label="Loading your bookings..." />
               ) : residentBookingsFeed.items.length === 0 ? (
@@ -402,12 +446,13 @@ export default function ResidentDashboard() {
                   />
                   <button
                     type="button"
+                    disabled={!hasFlat}
                     onClick={() => {
                       setModalMode("create");
                       setSelectedTicket(null);
                       setIsTicketModalOpen(true);
                     }}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                     style={{ backgroundColor: "var(--brand-primary)" }}
                   >
                     <Plus className="h-4 w-4" />
@@ -421,45 +466,53 @@ export default function ResidentDashboard() {
                 onChange={setTicketFilters}
               />
 
-              <TicketTable
-                tickets={residentTicketsFeed.items}
-                isInitialLoading={residentTicketsFeed.isInitialLoading}
-                isLoadingMore={residentTicketsFeed.isLoadingMore}
-                hasMore={residentTicketsFeed.hasMore}
-                sentinelRef={residentTicketsFeed.sentinelRef}
-                emptyMessage={
-                  residentTicketsFeed.hasActiveSearch ||
-                  hasActiveTicketFilters(ticketFilters)
-                    ? "No tickets match your filters or search."
-                    : "No maintenance tickets raised yet."
-                }
-                onInspectTimeline={(ticket) => {
-                  setModalMode("inspect");
-                  setSelectedTicket(ticket);
-                  setIsTicketModalOpen(true);
-                }}
-                renderActions={(ticket) =>
-                  ticket.status === "Resolved" ? (
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyFix(ticket._id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
-                      style={{
-                        backgroundColor: "var(--brand-secondary)",
-                      }}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Verify Fix</span>
-                    </button>
-                  ) : null
-                }
-              />
+              {!hasFlat ? (
+                <p className="text-sm text-[#5A6872]">
+                  A flat assignment is required before you can raise or view
+                  maintenance tickets.
+                </p>
+              ) : (
+                <TicketTable
+                  tickets={residentTicketsFeed.items}
+                  isInitialLoading={residentTicketsFeed.isInitialLoading}
+                  isLoadingMore={residentTicketsFeed.isLoadingMore}
+                  hasMore={residentTicketsFeed.hasMore}
+                  sentinelRef={residentTicketsFeed.sentinelRef}
+                  emptyMessage={
+                    residentTicketsFeed.hasActiveSearch ||
+                    hasActiveTicketFilters(ticketFilters)
+                      ? "No tickets match your filters or search."
+                      : "No maintenance tickets raised yet."
+                  }
+                  onInspectTimeline={(ticket) => {
+                    setModalMode("inspect");
+                    setSelectedTicket(ticket);
+                    setIsTicketModalOpen(true);
+                  }}
+                  renderActions={(ticket) =>
+                    ticket.status === "Resolved" ? (
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyFix(ticket._id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
+                        style={{
+                          backgroundColor: "var(--brand-secondary)",
+                        }}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Verify Fix</span>
+                      </button>
+                    ) : null
+                  }
+                />
+              )}
             </section>
           )}
 
           {activeTab === "visitors" && (
             <VisitorPassManager
               mode="resident"
+              flatRequired={!hasFlat}
               onFeedback={setFeedback}
               onClearFeedback={clearFeedback}
             />
@@ -471,7 +524,12 @@ export default function ResidentDashboard() {
                 <Receipt className="h-4 w-4 text-[#D96B43]" />
                 Monthly Maintenance Dues
               </h2>
-              {dues.length === 0 ? (
+              {!hasFlat ? (
+                <p className="text-sm text-[#5A6872]">
+                  A flat assignment is required before you can view or pay
+                  monthly maintenance dues.
+                </p>
+              ) : dues.length === 0 ? (
                 <p className="text-sm text-[#5A6872]">
                   No maintenance dues recorded.
                 </p>

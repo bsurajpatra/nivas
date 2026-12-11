@@ -24,6 +24,7 @@ import VisitorPassModal from "./VisitorPassModal";
 export default function VisitorPassManager({
   mode = "verify",
   flats = [],
+  flatRequired = false,
   onActiveCountChange,
   onFeedback,
   onClearFeedback,
@@ -37,11 +38,13 @@ export default function VisitorPassManager({
   const [lookingUp, setLookingUp] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
+  const isFlatBlocked = mode === "resident" && flatRequired;
+
   const isVerifyView =
     mode === "verify" || (mode === "admin" && adminVerifyOpen);
   const isListView =
     mode === "history" ||
-    mode === "resident" ||
+    (mode === "resident" && !isFlatBlocked) ||
     (mode === "admin" && !adminVerifyOpen);
 
   const listScope =
@@ -369,8 +372,9 @@ export default function VisitorPassManager({
             {mode === "resident" && (
               <button
                 type="button"
+                disabled={isFlatBlocked}
                 onClick={() => setIsCreateModalOpen(true)}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                 style={{ backgroundColor: "var(--brand-primary)" }}
               >
                 <Plus className="h-4 w-4" />
@@ -389,7 +393,12 @@ export default function VisitorPassManager({
           flats={flats}
         />
 
-        {listFeed.isInitialLoading && listFeed.items.length === 0 ? (
+        {isFlatBlocked ? (
+          <p className="text-sm text-[#5A6872]">
+            A flat assignment is required before you can issue or track visitor
+            passes. Contact your society administrator.
+          </p>
+        ) : listFeed.isInitialLoading && listFeed.items.length === 0 ? (
           <DottedLoader label="Loading visitor passes..." />
         ) : listFeed.items.length === 0 ? (
           <p className="text-sm text-[#5A6872]">{emptyMessage}</p>
