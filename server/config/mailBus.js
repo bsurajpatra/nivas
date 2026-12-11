@@ -20,9 +20,13 @@ export const MAIL_EVENTS = Object.freeze({
   TICKET_IN_PROGRESS: "mail:ticketInProgress",
   TICKET_RESOLVED: "mail:ticketResolved",
   TICKET_VERIFIED: "mail:ticketVerified",
+  NOTICE_PUBLISHED: "mail:noticePublished",
 });
 
 const mailTransporter = nodemailer.createTransport({
+  pool: true,
+  maxConnections: 3,
+  maxMessages: 100,
   host: env.smtpHost,
   port: env.smtpPort,
   // Port 465 uses implicit TLS; other standard ports (e.g., 587) negotiate STARTTLS.
@@ -172,6 +176,16 @@ const MAIL_BUILDERS = Object.freeze({
     }
     return mailTemplates.ticketVerified(payload);
   },
+  [MAIL_EVENTS.NOTICE_PUBLISHED]: (payload) => {
+    if (!payload?.title) {
+      throw new Error("title is required for noticePublished mail event.");
+    }
+    return mailTemplates.noticePublished({
+      name: payload.name,
+      title: payload.title,
+      portalUrl: env.clientUrl,
+    });
+  },
 });
 
 export const mailBus = new EventEmitter();
@@ -207,32 +221,97 @@ function resolveSenderHeaders(payload) {
   };
 }
 
+const MAX_CONCURRENT_SENDS = 2;
+const QUEUE_SEND_DELAY_MS = 80;
+const MAX_RETRY_ATTEMPTS = 2;
+
+const pendingMailQueue = [];
+let activeMailWorkers = 0;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientSmtpError(err) {
+  const code = String(err?.code || "");
+  const responseCode = Number(err?.responseCode || 0);
+  if (["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "ESOCKET"].includes(code)) {
+    return true;
+  }
+  return [421, 450, 451, 452].includes(responseCode);
+}
+
+async function processMailJob(job) {
+  const { eventName, payload, buildMessage } = job;
+  try {
+    const { subject, text, html } = buildMessage(payload);
+    const senderHeaders = resolveSenderHeaders(payload);
+
+    await mailTransporter.sendMail({
+      ...senderHeaders,
+      to: payload.to,
+      subject,
+      text,
+      html,
+    });
+  } catch (err) {
+    if (job.attempts < MAX_RETRY_ATTEMPTS && isTransientSmtpError(err)) {
+      job.attempts += 1;
+      await sleep(300 * job.attempts);
+      pendingMailQueue.push(job);
+      return;
+    }
+    console.error(
+      `[MailBus] Failed to dispatch "${eventName}" to ${payload?.to}:`,
+      err.message
+    );
+  }
+}
+
+async function runMailWorker() {
+  activeMailWorkers += 1;
+  try {
+    while (pendingMailQueue.length > 0) {
+      const nextJob = pendingMailQueue.shift();
+      if (!nextJob) continue;
+      await processMailJob(nextJob);
+      if (pendingMailQueue.length > 0) {
+        await sleep(QUEUE_SEND_DELAY_MS);
+      }
+    }
+  } finally {
+    activeMailWorkers -= 1;
+    if (pendingMailQueue.length > 0 && activeMailWorkers < MAX_CONCURRENT_SENDS) {
+      void runMailWorker();
+    }
+  }
+}
+
+function enqueueMailJob(job) {
+  pendingMailQueue.push(job);
+  while (
+    activeMailWorkers < MAX_CONCURRENT_SENDS &&
+    pendingMailQueue.length > activeMailWorkers
+  ) {
+    void runMailWorker();
+  }
+}
+
 /**
- * Registers one Nodemailer dispatch listener per registered MAIL_EVENTS key.
- * Idempotent so repeated imports never attach duplicate handlers.
+ * Registers one queued Nodemailer dispatch listener per registered MAIL_EVENTS key.
+ * Bounding concurrency protects SMTP providers during bulk notice broadcasts.
  */
 export function registerMailListeners() {
   if (listenersRegistered) return;
 
   for (const [eventName, buildMessage] of Object.entries(MAIL_BUILDERS)) {
-    mailBus.on(eventName, async (payload) => {
-      try {
-        const { subject, text, html } = buildMessage(payload);
-        const senderHeaders = resolveSenderHeaders(payload);
-
-        await mailTransporter.sendMail({
-          ...senderHeaders,
-          to: payload.to,
-          subject,
-          text,
-          html,
-        });
-      } catch (err) {
-        console.error(
-          `[MailBus] Failed to dispatch "${eventName}" to ${payload?.to}:`,
-          err.message
-        );
-      }
+    mailBus.on(eventName, (payload) => {
+      enqueueMailJob({
+        eventName,
+        payload,
+        buildMessage,
+        attempts: 0,
+      });
     });
   }
 
@@ -253,6 +332,28 @@ export function emitMailEvent(eventName, payload) {
 
   registerMailListeners();
   return mailBus.emit(eventName, payload);
+}
+
+/**
+ * Enqueues a batch of registered mail events safely onto the pooled FIFO mail queue.
+ */
+export function enqueueBulkMailEvents(eventName, payloads = []) {
+  let queuedCount = 0;
+  for (const payload of payloads) {
+    if (!payload?.to || typeof payload.to !== "string" || !payload.to.trim()) {
+      continue;
+    }
+    emitMailEvent(eventName, payload);
+    queuedCount += 1;
+  }
+  return queuedCount;
+}
+
+export function getMailQueueStats() {
+  return {
+    queued: pendingMailQueue.length,
+    activeWorkers: activeMailWorkers,
+  };
 }
 
 // Ensure listeners are active as soon as mailBus.js is imported.

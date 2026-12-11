@@ -76,6 +76,11 @@ const noticeSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    // Guards against duplicate email broadcasts when editing/pinning already-published notices.
+    publishedNotificationSent: {
+      type: Boolean,
+      default: false,
+    },
     // Tracks user IDs who have explicitly marked this notice as read.
     readBy: [
       {

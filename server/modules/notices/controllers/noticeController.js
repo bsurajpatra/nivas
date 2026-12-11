@@ -5,14 +5,68 @@
  */
 import mongoose from "mongoose";
 import {
+  enqueueBulkMailEvents,
+  MAIL_EVENTS,
+} from "../../../config/mailBus.js";
+import {
   buildPaginationMeta,
   escapeRegex,
   parsePaginationQuery,
 } from "../../../utils/pagination.js";
+import User from "../../auth/models/User.js";
 import Notice, {
   NOTICE_AUDIENCE_VISIBILITIES,
   NOTICE_LISTING_VISIBILITIES,
 } from "../models/Notice.js";
+
+const AUDIENCE_TARGET_ROLES = Object.freeze({
+  all_society: ["resident", "admin", "technician", "guard"],
+  all_residents: ["resident"],
+  residents_and_staff: ["resident", "technician", "guard"],
+  admins_only: ["admin"],
+});
+
+/**
+ * Resolves notice recipients by audienceVisibility and pushes one mail job per
+ * unique email address onto the pooled FIFO mailBus queue without blocking HTTP.
+ */
+async function queueNoticePublishedEmails(notice, actorUserId) {
+  try {
+    const targetRoles =
+      AUDIENCE_TARGET_ROLES[notice.audienceVisibility] ||
+      AUDIENCE_TARGET_ROLES.all_society;
+
+    const [recipients, actor] = await Promise.all([
+      User.find({
+        role: { $in: targetRoles },
+        email: { $exists: true, $ne: "" },
+      }).select("name email"),
+      actorUserId ? User.findById(actorUserId).select("name role") : null,
+    ]);
+
+    const issuedBy = actor
+      ? { name: actor.name, role: actor.role }
+      : { name: "Nivas Admin", role: "admin" };
+
+    const seenEmails = new Set();
+    const payloads = [];
+    for (const user of recipients) {
+      const normalized = String(user.email || "").trim().toLowerCase();
+      if (!normalized || seenEmails.has(normalized)) continue;
+      seenEmails.add(normalized);
+      payloads.push({
+        to: user.email.trim(),
+        name: user.name,
+        title: notice.title,
+        issuedBy,
+      });
+    }
+
+    enqueueBulkMailEvents(MAIL_EVENTS.NOTICE_PUBLISHED, payloads);
+  } catch (err) {
+    console.error("[Notices] Failed to enqueue notice emails:", err.message);
+  }
+}
 
 /**
  * Validates independent notice visibility fields when supplied in request payloads.
@@ -207,6 +261,8 @@ export async function createNotice(req, res, next) {
     }
 
     const isPinned = pinned === true || pinned === "true";
+    const resolvedListing = listingVisibility || "published";
+    const shouldBroadcast = resolvedListing === "published";
 
     const notice = await Notice.create({
       title: String(title).trim(),
@@ -214,12 +270,17 @@ export async function createNotice(req, res, next) {
       category: category || undefined,
       pinned: isPinned,
       audienceVisibility: audienceVisibility || "all_society",
-      listingVisibility: listingVisibility || "published",
+      listingVisibility: resolvedListing,
       createdBy: req.user.id,
       attachmentUrl: req.file ? `/uploads/${req.file.filename}` : "",
       attachmentName: req.file ? req.file.originalname || req.file.filename : "",
       attachmentMimeType: req.file ? req.file.mimetype || "" : "",
+      publishedNotificationSent: shouldBroadcast,
     });
+
+    if (shouldBroadcast) {
+      void queueNoticePublishedEmails(notice, req.user.id);
+    }
 
     return res.status(201).json({ success: true, notice });
   } catch (err) {
@@ -283,7 +344,20 @@ export async function updateNotice(req, res, next) {
       notice.listingVisibility = listingVisibility;
     }
 
+    const shouldBroadcastOnPublish =
+      notice.listingVisibility === "published" &&
+      !notice.publishedNotificationSent;
+
+    if (shouldBroadcastOnPublish) {
+      notice.publishedNotificationSent = true;
+    }
+
     await notice.save();
+
+    if (shouldBroadcastOnPublish) {
+      void queueNoticePublishedEmails(notice, req.user.id);
+    }
+
     return res.status(200).json({ success: true, notice });
   } catch (err) {
     return next(err);

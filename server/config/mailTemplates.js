@@ -483,6 +483,40 @@ export function ticketVerifiedTemplate({
   });
 }
 
+/**
+ * Sent to targeted society members when a notice is published; intentionally includes
+ * only the notice title and a portal link for full details.
+ */
+export function noticePublishedTemplate({ name, title, portalUrl }) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const safeUrl = escapeHtml(portalUrl);
+
+  return {
+    subject: `New Society Notice: ${title}`,
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      "A new notice has been published on Nivas:",
+      `- Title: ${title}`,
+      "",
+      `For more information, please visit the portal: ${portalUrl}`,
+      "",
+      "— Nivas",
+    ].join("\n"),
+    html: simpleEmailHtml(
+      "New Society Notice",
+      `
+        <p>Hi ${safeName},</p>
+        <p>A new notice has been published on Nivas:</p>
+        <ul>
+          <li><strong>Title:</strong> ${escapeHtml(title)}</li>
+        </ul>
+        <p>For more information, please visit the Nivas portal: <a href="${safeUrl}">Open Nivas Portal</a></p>
+      `
+    ),
+  };
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
@@ -496,6 +530,7 @@ export const mailTemplates = Object.freeze({
   ticketInProgress: ticketInProgressTemplate,
   ticketResolved: ticketResolvedTemplate,
   ticketVerified: ticketVerifiedTemplate,
+  noticePublished: noticePublishedTemplate,
 });
 
 export default mailTemplates;
