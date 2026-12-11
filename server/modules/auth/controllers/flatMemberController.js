@@ -75,7 +75,8 @@ export async function listFlats(req, res, next) {
     }
 
     const flats = await Flat.find(match)
-      .select("_id block flatNumber ownerName occupancyStatus isActive createdAt")
+      .select("_id block flatNumber ownerId ownerName occupancyStatus isActive createdAt")
+      .populate("ownerId", "_id name email role isActive")
       .sort({ block: 1, flatNumber: 1 })
       .lean();
 
@@ -113,6 +114,38 @@ export async function listFlats(req, res, next) {
   }
 }
 
+async function resolveFlatMemberAccount(memberId, roleLabel) {
+  if (!mongoose.Types.ObjectId.isValid(memberId)) {
+    return { errorStatus: 400, errorMessage: `Invalid ${roleLabel}Id.` };
+  }
+  const account = await User.findById(memberId);
+  if (!account) {
+    return {
+      errorStatus: 404,
+      errorMessage: `Selected ${roleLabel} account was not found.`,
+    };
+  }
+  return { account };
+}
+
+function resolveOccupantResidencyType({
+  occupantId,
+  ownerId,
+  occupantSameAsOwner,
+  occupancyStatus,
+}) {
+  if (
+    occupantSameAsOwner ||
+    (ownerId && occupantId && String(ownerId) === String(occupantId))
+  ) {
+    return "Owner";
+  }
+  if (occupancyStatus === "Owner Occupied") {
+    return "Family";
+  }
+  return "Tenant";
+}
+
 /**
  * POST /api/auth/flats (admin)
  * Creates a single society flat record (no sqFt required).
@@ -122,8 +155,11 @@ export async function createFlat(req, res, next) {
     const {
       block,
       flatNumber,
+      ownerId = null,
       ownerName = "",
+      occupantId = null,
       occupancyStatus = "Vacant",
+      occupantSameAsOwner = false,
     } = req.body;
 
     const cleanBlock = String(block || "").trim();
@@ -142,13 +178,71 @@ export async function createFlat(req, res, next) {
       });
     }
 
+    let resolvedOwner = null;
+    let resolvedOwnerName = String(ownerName || "").trim();
+    if (ownerId) {
+      const ownerResult = await resolveFlatMemberAccount(ownerId, "owner");
+      if (ownerResult.errorStatus) {
+        return res.status(ownerResult.errorStatus).json({
+          success: false,
+          message: ownerResult.errorMessage,
+        });
+      }
+      resolvedOwner = ownerResult.account;
+      resolvedOwnerName = resolvedOwner.name;
+    }
+
+    const linkOwnerAsOccupant = Boolean(occupantSameAsOwner);
+    if (linkOwnerAsOccupant && !resolvedOwner) {
+      return res.status(400).json({
+        success: false,
+        message: "Select an owner before marking occupant same as owner.",
+      });
+    }
+
+    let resolvedOccupant = null;
+    if (linkOwnerAsOccupant) {
+      resolvedOccupant = resolvedOwner;
+    } else if (occupantId) {
+      const occupantResult = await resolveFlatMemberAccount(
+        occupantId,
+        "occupant"
+      );
+      if (occupantResult.errorStatus) {
+        return res.status(occupantResult.errorStatus).json({
+          success: false,
+          message: occupantResult.errorMessage,
+        });
+      }
+      resolvedOccupant = occupantResult.account;
+    }
+
+    let finalOccupancyStatus = occupancyStatus;
+    if (linkOwnerAsOccupant) {
+      finalOccupancyStatus = "Owner Occupied";
+    } else if (resolvedOccupant && occupancyStatus === "Vacant") {
+      finalOccupancyStatus = "Tenant Occupied";
+    }
+
     const flat = await Flat.create({
       block: cleanBlock,
       flatNumber: cleanFlatNumber,
-      ownerName: String(ownerName || "").trim(),
-      occupancyStatus,
+      ownerId: resolvedOwner ? resolvedOwner._id : null,
+      ownerName: resolvedOwnerName,
+      occupancyStatus: finalOccupancyStatus,
       isActive: true,
     });
+
+    if (resolvedOccupant) {
+      resolvedOccupant.flatId = flat._id;
+      resolvedOccupant.residencyType = resolveOccupantResidencyType({
+        occupantId: resolvedOccupant._id,
+        ownerId: flat.ownerId,
+        occupantSameAsOwner: linkOwnerAsOccupant,
+        occupancyStatus: flat.occupancyStatus,
+      });
+      await resolvedOccupant.save();
+    }
 
     return res.status(201).json({ success: true, flat });
   } catch (err) {
@@ -336,8 +430,16 @@ export async function updateFlat(req, res, next) {
       });
     }
 
-    const { block, flatNumber, ownerName, occupancyStatus, isActive } =
-      req.body;
+    const {
+      block,
+      flatNumber,
+      ownerId,
+      ownerName,
+      occupantId,
+      occupancyStatus,
+      isActive,
+      occupantSameAsOwner,
+    } = req.body;
 
     if (block !== undefined) {
       const cleanBlock = String(block).trim();
@@ -361,7 +463,25 @@ export async function updateFlat(req, res, next) {
       flat.flatNumber = cleanNumber;
     }
 
-    if (ownerName !== undefined) {
+    let resolvedOwner = null;
+    if (ownerId !== undefined) {
+      if (!ownerId) {
+        flat.ownerId = null;
+        flat.ownerName =
+          ownerName !== undefined ? String(ownerName).trim() : "";
+      } else {
+        const ownerResult = await resolveFlatMemberAccount(ownerId, "owner");
+        if (ownerResult.errorStatus) {
+          return res.status(ownerResult.errorStatus).json({
+            success: false,
+            message: ownerResult.errorMessage,
+          });
+        }
+        resolvedOwner = ownerResult.account;
+        flat.ownerId = resolvedOwner._id;
+        flat.ownerName = resolvedOwner.name;
+      }
+    } else if (ownerName !== undefined) {
       flat.ownerName = String(ownerName).trim();
     }
 
@@ -379,7 +499,70 @@ export async function updateFlat(req, res, next) {
       flat.isActive = Boolean(isActive);
     }
 
+    const markedVacant = occupancyStatus === "Vacant";
+    const shouldSyncOccupant =
+      markedVacant ||
+      occupantSameAsOwner !== undefined ||
+      occupantId !== undefined;
+    let targetOccupant = null;
+
+    if (!markedVacant && occupantSameAsOwner === true) {
+      if (!flat.ownerId) {
+        return res.status(400).json({
+          success: false,
+          message: "Select an owner before marking occupant same as owner.",
+        });
+      }
+      targetOccupant =
+        resolvedOwner || (await User.findById(flat.ownerId));
+      if (!targetOccupant) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected owner account was not found.",
+        });
+      }
+      flat.occupancyStatus = "Owner Occupied";
+    } else if (!markedVacant && occupantId) {
+      const occupantResult = await resolveFlatMemberAccount(
+        occupantId,
+        "occupant"
+      );
+      if (occupantResult.errorStatus) {
+        return res.status(occupantResult.errorStatus).json({
+          success: false,
+          message: occupantResult.errorMessage,
+        });
+      }
+      targetOccupant = occupantResult.account;
+      if (flat.occupancyStatus === "Vacant") {
+        flat.occupancyStatus = "Tenant Occupied";
+      }
+    }
+
     await flat.save();
+
+    if (shouldSyncOccupant) {
+      if (targetOccupant) {
+        await User.updateMany(
+          { flatId: flat._id, _id: { $ne: targetOccupant._id } },
+          { $set: { flatId: null, residencyType: "" } }
+        );
+        targetOccupant.flatId = flat._id;
+        targetOccupant.residencyType = resolveOccupantResidencyType({
+          occupantId: targetOccupant._id,
+          ownerId: flat.ownerId,
+          occupantSameAsOwner: occupantSameAsOwner === true,
+          occupancyStatus: flat.occupancyStatus,
+        });
+        await targetOccupant.save();
+      } else {
+        await User.updateMany(
+          { flatId: flat._id },
+          { $set: { flatId: null, residencyType: "" } }
+        );
+      }
+    }
+
     return res.status(200).json({ success: true, flat });
   } catch (err) {
     if (err.code === 11000) {

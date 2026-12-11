@@ -22,6 +22,11 @@ const flatSchema = new mongoose.Schema(
       required: [true, "Flat number is required"],
       trim: true,
     },
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     ownerName: {
       type: String,
       trim: true,

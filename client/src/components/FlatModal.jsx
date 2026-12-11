@@ -4,8 +4,17 @@
  * - Bulk Floor/Unit Generator (e.g., Block C floors 1..5, 4 units/floor)
  * - CSV Batch Import (upload .csv or paste rows: block,flatNumber,ownerName,occupancyStatus)
  */
-import { useEffect, useMemo, useState } from "react";
-import { Building2, FileSpreadsheet, Layers, Plus, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Building2,
+  Check,
+  FileSpreadsheet,
+  Layers,
+  Plus,
+  Upload,
+  X,
+} from "lucide-react";
+import apiClient from "../api/client";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -67,9 +76,14 @@ export default function FlatModal({
   // Single / Edit fields
   const [block, setBlock] = useState("");
   const [flatNumber, setFlatNumber] = useState("");
-  const [ownerName, setOwnerName] = useState("");
+  const [ownerId, setOwnerId] = useState("");
+  const [occupantId, setOccupantId] = useState("");
+  const [occupantSameAsOwner, setOccupantSameAsOwner] = useState(false);
   const [occupancyStatus, setOccupancyStatus] = useState("Vacant");
   const [isActive, setIsActive] = useState(true);
+
+  const [members, setMembers] = useState([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
 
   // Bulk generator fields
   const [bulkBlock, setBulkBlock] = useState("A");
@@ -86,20 +100,61 @@ export default function FlatModal({
   const [errorFeedback, setErrorFeedback, clearErrorFeedback] =
     useAutoDismissMessage(5000);
 
+  const fetchMembers = useCallback(async () => {
+    try {
+      setLoadingMembers(true);
+      const { data } = await apiClient.get("/auth/members");
+      setMembers(data?.members || []);
+    } catch {
+      // Non-fatal: owner dropdown stays usable with existing options
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, []);
+
+  const flatId = flat?._id || "";
+
   useEffect(() => {
     if (!isOpen) return undefined;
     clearErrorFeedback();
+    fetchMembers();
+
     if (mode === "edit" && flat) {
+      const existingOwnerId = String(flat.ownerId?._id || flat.ownerId || "");
+      const isVacant = flat.occupancyStatus === "Vacant";
+      const linkedResident = isVacant
+        ? null
+        : (flat.residents || []).find((r) => r.isActive !== false) ||
+          flat.residents?.[0] ||
+          null;
+      const existingOccupantId = linkedResident
+        ? String(linkedResident._id)
+        : "";
+      const isSameAsOwner = Boolean(
+        !isVacant &&
+          existingOwnerId &&
+          existingOccupantId &&
+          existingOwnerId === existingOccupantId
+      );
+
       setBlock(flat.block || "");
       setFlatNumber(flat.flatNumber || "");
-      setOwnerName(flat.ownerName || "");
-      setOccupancyStatus(flat.occupancyStatus || "Vacant");
+      setOwnerId(existingOwnerId);
+      setOccupantSameAsOwner(isSameAsOwner);
+      setOccupantId(
+        isVacant ? "" : isSameAsOwner ? existingOwnerId : existingOccupantId
+      );
+      setOccupancyStatus(
+        isSameAsOwner ? "Owner Occupied" : flat.occupancyStatus || "Vacant"
+      );
       setIsActive(flat.isActive !== false);
     } else {
       setCreateTab("single");
       setBlock("");
       setFlatNumber("");
-      setOwnerName("");
+      setOwnerId("");
+      setOccupantId("");
+      setOccupantSameAsOwner(false);
       setOccupancyStatus("Vacant");
       setIsActive(true);
       setBulkBlock("A");
@@ -118,7 +173,25 @@ export default function FlatModal({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, mode, flat, onClose, clearErrorFeedback]);
+  }, [isOpen, mode, flatId, onClose, clearErrorFeedback, fetchMembers]);
+
+  const memberOptions = useMemo(() => {
+    const active = members.filter((m) => m.isActive !== false);
+    const extras = [];
+    for (const selectedId of [ownerId, occupantId]) {
+      if (
+        selectedId &&
+        !active.some((m) => m._id === selectedId) &&
+        !extras.some((m) => m._id === selectedId)
+      ) {
+        const existingInactive = members.find((m) => m._id === selectedId);
+        if (existingInactive) {
+          extras.push(existingInactive);
+        }
+      }
+    }
+    return [...extras, ...active];
+  }, [members, ownerId, occupantId]);
 
   const bulkPreview = useMemo(() => {
     const cleanBlock = bulkBlock.trim();
@@ -165,22 +238,47 @@ export default function FlatModal({
       return;
     }
 
+    const resolvedOwnerId = ownerId || null;
+    const resolvedOwnerName = resolvedOwnerId
+      ? members.find((m) => m._id === resolvedOwnerId)?.name || ""
+      : "";
+    const resolvedOccupancyStatus =
+      occupantSameAsOwner && resolvedOwnerId
+        ? "Owner Occupied"
+        : occupancyStatus;
+    const resolvedOccupantId =
+      resolvedOccupancyStatus === "Vacant"
+        ? null
+        : occupantSameAsOwner && resolvedOwnerId
+          ? resolvedOwnerId
+          : occupantId || null;
+
     try {
       setSubmitting(true);
       if (mode === "edit" && flat) {
         await onUpdateFlat(flat._id, {
           block: block.trim(),
           flatNumber: flatNumber.trim(),
-          ownerName: ownerName.trim(),
-          occupancyStatus,
+          ownerId: resolvedOwnerId,
+          ownerName: resolvedOwnerName,
+          occupantId: resolvedOccupantId,
+          occupancyStatus: resolvedOccupancyStatus,
+          occupantSameAsOwner: Boolean(
+            occupantSameAsOwner && resolvedOwnerId
+          ),
           isActive,
         });
       } else {
         await onCreateSingle({
           block: block.trim(),
           flatNumber: flatNumber.trim(),
-          ownerName: ownerName.trim(),
-          occupancyStatus,
+          ownerId: resolvedOwnerId,
+          ownerName: resolvedOwnerName,
+          occupantId: resolvedOccupantId,
+          occupancyStatus: resolvedOccupancyStatus,
+          occupantSameAsOwner: Boolean(
+            occupantSameAsOwner && resolvedOwnerId
+          ),
         });
       }
       onClose?.();
@@ -356,15 +454,116 @@ export default function FlatModal({
 
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                Owner Name (optional)
+                Owner
               </label>
-              <input
-                type="text"
-                value={ownerName}
-                onChange={(e) => setOwnerName(e.target.value)}
-                placeholder="Leave blank if unit is currently vacant"
-                className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43]"
-              />
+              <select
+                value={ownerId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setOwnerId(nextId);
+                  if (!nextId) {
+                    if (occupantSameAsOwner) {
+                      setOccupantSameAsOwner(false);
+                      setOccupantId("");
+                      setOccupancyStatus("Vacant");
+                    }
+                  } else if (occupantSameAsOwner) {
+                    setOccupantId(nextId);
+                    setOccupancyStatus("Owner Occupied");
+                  } else if (occupantId && nextId === occupantId) {
+                    setOccupantSameAsOwner(true);
+                    setOccupancyStatus("Owner Occupied");
+                  }
+                }}
+                disabled={loadingMembers}
+                aria-label="Flat Owner"
+                className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43] disabled:opacity-60"
+              >
+                <option value="">Unassigned</option>
+                {memberOptions.map((member) => (
+                  <option key={member._id} value={member._id}>
+                    {member.name} ({member.role}
+                    {member.email ? ` • ${member.email}` : ""})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                  Occupant
+                </label>
+                <label
+                  className={`inline-flex items-center gap-2 text-xs font-bold ${
+                    ownerId
+                      ? "cursor-pointer text-[#18222B]"
+                      : "cursor-not-allowed text-[#18222B]/55"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={occupantSameAsOwner}
+                    disabled={!ownerId}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setOccupantSameAsOwner(checked);
+                      if (checked) {
+                        setOccupantId(ownerId);
+                        setOccupancyStatus("Owner Occupied");
+                      } else {
+                        setOccupantId("");
+                        setOccupancyStatus("Vacant");
+                      }
+                    }}
+                    className="peer sr-only"
+                  />
+                  <span
+                    className={`flex h-4 w-4 items-center justify-center rounded border-2 transition peer-focus-visible:ring-2 peer-focus-visible:ring-[#D96B43]/40 ${
+                      occupantSameAsOwner
+                        ? "border-[#D96B43] bg-[#D96B43] text-white"
+                        : ownerId
+                          ? "border-[#18222B] bg-white"
+                          : "border-[#18222B]/45 bg-[#FAF8F4]"
+                    }`}
+                  >
+                    {occupantSameAsOwner && (
+                      <Check className="h-3 w-3" strokeWidth={3} />
+                    )}
+                  </span>
+                  <span>Occupant same as Owner</span>
+                </label>
+              </div>
+              <select
+                value={occupantSameAsOwner ? ownerId : occupantId}
+                onChange={(e) => {
+                  const nextOccupantId = e.target.value;
+                  if (nextOccupantId && ownerId && nextOccupantId === ownerId) {
+                    setOccupantSameAsOwner(true);
+                    setOccupantId(ownerId);
+                    setOccupancyStatus("Owner Occupied");
+                  } else {
+                    setOccupantSameAsOwner(false);
+                    setOccupantId(nextOccupantId);
+                    if (!nextOccupantId) {
+                      setOccupancyStatus("Vacant");
+                    } else if (occupancyStatus === "Vacant") {
+                      setOccupancyStatus("Tenant Occupied");
+                    }
+                  }
+                }}
+                disabled={loadingMembers || occupantSameAsOwner}
+                aria-label="Flat Occupant"
+                className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43] disabled:bg-[#F7F4EE] disabled:opacity-75"
+              >
+                <option value="">Unassigned</option>
+                {memberOptions.map((member) => (
+                  <option key={member._id} value={member._id}>
+                    {member.name} ({member.role}
+                    {member.email ? ` • ${member.email}` : ""})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -374,7 +573,20 @@ export default function FlatModal({
                 </label>
                 <select
                   value={occupancyStatus}
-                  onChange={(e) => setOccupancyStatus(e.target.value)}
+                  onChange={(e) => {
+                    const nextStatus = e.target.value;
+                    setOccupancyStatus(nextStatus);
+                    if (nextStatus === "Vacant") {
+                      setOccupantSameAsOwner(false);
+                      setOccupantId("");
+                    } else if (
+                      nextStatus === "Tenant Occupied" &&
+                      occupantSameAsOwner
+                    ) {
+                      setOccupantSameAsOwner(false);
+                      setOccupantId("");
+                    }
+                  }}
                   className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43]"
                 >
                   {OCCUPANCY_STATUS_OPTIONS.map((status) => (

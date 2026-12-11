@@ -5,11 +5,10 @@
  * directly into a selected flat via MemberInviteModal.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Settings2, Users } from "lucide-react";
+import { Plus, Settings2 } from "lucide-react";
 import apiClient from "../api/client";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
 import DottedLoader from "./DottedLoader";
-import FlatAssignmentModal from "./FlatAssignmentModal";
 import FlatModal, { OCCUPANCY_STATUS_OPTIONS } from "./FlatModal";
 import SearchBar, { matchesSearchQuery } from "./SearchBar";
 import StatusBadge from "./StatusBadge";
@@ -27,7 +26,6 @@ export default function FlatsManager({
 
   const [isFlatCreateOpen, setIsFlatCreateOpen] = useState(false);
   const [editingFlat, setEditingFlat] = useState(null);
-  const [assigningFlat, setAssigningFlat] = useState(null);
 
   const loadFlats = useCallback(async () => {
     try {
@@ -35,7 +33,13 @@ export default function FlatsManager({
       const { data } = await apiClient.get("/auth/flats", {
         params: { includeInactive: "true" },
       });
-      setAllFlats(data?.flats || []);
+      const fetchedFlats = data?.flats || [];
+      setAllFlats(fetchedFlats);
+      setEditingFlat((prev) =>
+        prev
+          ? fetchedFlats.find((f) => f._id === prev._id) || prev
+          : null
+      );
     } catch (err) {
       onFeedback?.({
         type: "error",
@@ -71,6 +75,7 @@ export default function FlatsManager({
         return matchesSearchQuery(flatSearch, [
           flat.block,
           flat.flatNumber,
+          flat.ownerId?.name,
           flat.ownerName,
           flat.occupancyStatus,
           residentText,
@@ -215,7 +220,7 @@ export default function FlatsManager({
                     Owner
                   </th>
                   <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
-                    Linked Residents
+                    Occupant
                   </th>
                   <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
                     Occupancy
@@ -242,31 +247,19 @@ export default function FlatsManager({
                         Block {flat.block} • {flat.flatNumber}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                        {flat.ownerName || "—"}
+                        {flat.ownerId?.name || flat.ownerName || "—"}
                       </td>
-                      <td className="px-4 py-3 text-xs">
-                        {activeResidents.length === 0 ? (
-                          <span className="text-[#5A6872]">
-                            No resident linked
-                          </span>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {activeResidents.map((resident) => (
-                              <span
-                                key={resident._id}
-                                title={resident.email}
-                                className="inline-flex items-center gap-1 rounded-full border border-[#E2DBD0] bg-[#FAF8F4] px-2.5 py-0.5 text-[11px] font-medium text-[#18222B]"
-                              >
-                                {resident.name}
-                                {resident.invitePending && (
-                                  <span className="text-[#B45309]">
-                                    (Pending)
-                                  </span>
-                                )}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                        {activeResidents.length === 0
+                          ? "Unassigned"
+                          : activeResidents
+                              .map(
+                                (resident) =>
+                                  `${resident.name}${
+                                    resident.invitePending ? " (Pending)" : ""
+                                  }`
+                              )
+                              .join(", ")}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         <StatusBadge
@@ -281,32 +274,17 @@ export default function FlatsManager({
                         />
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          {flat.isActive !== false && (
-                            <button
-                              type="button"
-                              onClick={() => setAssigningFlat(flat)}
-                              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
-                              style={{
-                                backgroundColor: "var(--brand-primary)",
-                              }}
-                            >
-                              <Users className="h-3.5 w-3.5" />
-                              Assign
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setEditingFlat(flat)}
-                            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
-                            style={{
-                              backgroundColor: "var(--brand-secondary)",
-                            }}
-                          >
-                            <Settings2 className="h-3.5 w-3.5" />
-                            Manage
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditingFlat(flat)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
+                          style={{
+                            backgroundColor: "var(--brand-secondary)",
+                          }}
+                        >
+                          <Settings2 className="h-3.5 w-3.5" />
+                          Manage
+                        </button>
                       </td>
                     </tr>
                   );
@@ -328,16 +306,6 @@ export default function FlatsManager({
         onCreateSingle={handleCreateSingleFlat}
         onCreateBulk={handleCreateBulkFlats}
         onUpdateFlat={handleUpdateFlat}
-      />
-
-      <FlatAssignmentModal
-        isOpen={Boolean(assigningFlat)}
-        flat={assigningFlat}
-        onClose={() => setAssigningFlat(null)}
-        onChanged={async () => {
-          await loadFlats();
-          onDataMutated?.();
-        }}
       />
     </>
   );
