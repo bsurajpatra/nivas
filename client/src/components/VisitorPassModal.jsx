@@ -1,6 +1,6 @@
 /**
- * Modal for residents to generate a 6-digit visitor gate pass (24-hour default
- * validity) with Escape/backdrop dismissal and 5-second inline error feedback.
+ * Modal for residents and admins to generate a 6-digit visitor gate pass (24-hour
+ * default validity) with Escape/backdrop dismissal and 5-second inline error feedback.
  */
 import { useEffect, useState } from "react";
 import { ShieldCheck, X } from "lucide-react";
@@ -12,15 +12,26 @@ import FeedbackBanner from "./FeedbackBanner";
 
 export const VISITOR_TYPES = ["Guest", "Delivery", "Cab", "Service", "Other"];
 
-export default function VisitorPassModal({ isOpen, onClose, onSubmit }) {
+export default function VisitorPassModal({
+  isOpen,
+  isAdmin = false,
+  flats = [],
+  onClose,
+  onSubmit,
+}) {
   const [visitorName, setVisitorName] = useState("");
   const [visitorType, setVisitorType] = useState(VISITOR_TYPES[0]);
+  const [flatId, setFlatId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorFeedback, setErrorFeedback, clearErrorFeedback] =
     useAutoDismissMessage(5000);
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    setVisitorName("");
+    setVisitorType(VISITOR_TYPES[0]);
+    setFlatId("");
+    clearErrorFeedback();
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
         onClose?.();
@@ -28,7 +39,7 @@ export default function VisitorPassModal({ isOpen, onClose, onSubmit }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, clearErrorFeedback]);
 
   if (!isOpen) return null;
 
@@ -48,9 +59,11 @@ export default function VisitorPassModal({ isOpen, onClose, onSubmit }) {
       await onSubmit({
         visitorName: visitorName.trim(),
         visitorType,
+        ...(isAdmin && flatId ? { flatId } : {}),
       });
       setVisitorName("");
       setVisitorType(VISITOR_TYPES[0]);
+      setFlatId("");
       onClose?.();
     } catch (err) {
       setErrorFeedback({
@@ -132,6 +145,27 @@ export default function VisitorPassModal({ isOpen, onClose, onSubmit }) {
               ))}
             </select>
           </div>
+
+          {isAdmin && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                Location / Flat
+              </label>
+              <select
+                value={flatId}
+                onChange={(e) => setFlatId(e.target.value)}
+                aria-label="Location or Flat"
+                className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43]"
+              >
+                <option value="">Society / Admin Office (My Visitor)</option>
+                {flats.map((flat) => (
+                  <option key={flat._id} value={flat._id}>
+                    Block {flat.block} • Flat {flat.flatNumber}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

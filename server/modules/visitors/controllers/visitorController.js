@@ -10,8 +10,12 @@ import {
   escapeRegex,
   parsePaginationQuery,
 } from "../../../utils/pagination.js";
+import Flat from "../../auth/models/Flat.js";
 import User from "../../auth/models/User.js";
-import VisitorPass from "../models/VisitorPass.js";
+import VisitorPass, {
+  VISITOR_PASS_STATUSES,
+  VISITOR_TYPES,
+} from "../models/VisitorPass.js";
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
@@ -25,24 +29,46 @@ async function generateUniquePassCode() {
 }
 
 /**
- * POST /api/visitors (resident only)
+ * POST /api/visitors (resident or admin)
  * Creates an Expected visitor pass with a unique 6-digit passCode (defaults to 24h validity).
+ * Residents are scoped to their linked flat; admins may create Society / Admin Office passes
+ * (flatId null) or optionally target a specific flat.
  */
 export async function createVisitorPass(req, res, next) {
   try {
-    if (!req.user.flatId) {
-      return res.status(400).json({
-        success: false,
-        message: "Resident account must be linked to a flat to issue visitor passes.",
-      });
-    }
-
-    const { visitorName, visitorType, validFrom, validUntil } = req.body;
+    const { visitorName, visitorType, validFrom, validUntil, flatId } =
+      req.body;
     if (!visitorName || !visitorType) {
       return res.status(400).json({
         success: false,
         message: "visitorName and visitorType are required.",
       });
+    }
+
+    let resolvedFlatId = req.user.flatId || null;
+    if (req.user.role === "resident") {
+      if (!resolvedFlatId) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Resident account must be linked to a flat to issue visitor passes.",
+        });
+      }
+    } else if (req.user.role === "admin" && flatId) {
+      if (!mongoose.Types.ObjectId.isValid(flatId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid flatId.",
+        });
+      }
+      const targetFlat = await Flat.findById(flatId).select("_id");
+      if (!targetFlat) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected flat was not found.",
+        });
+      }
+      resolvedFlatId = targetFlat._id;
     }
 
     const fromDate = validFrom ? new Date(validFrom) : new Date();
@@ -65,8 +91,8 @@ export async function createVisitorPass(req, res, next) {
     }
 
     const passCode = await generateUniquePassCode();
-    const pass = await VisitorPass.create({
-      flatId: req.user.flatId,
+    const createdPass = await VisitorPass.create({
+      flatId: resolvedFlatId,
       createdBy: req.user.id,
       visitorName: String(visitorName).trim(),
       visitorType,
@@ -76,18 +102,20 @@ export async function createVisitorPass(req, res, next) {
       status: "Expected",
     });
 
-    const resident = await User.findById(req.user.id)
-      .select("name email")
-      .populate("flatId", "block flatNumber");
+    const pass = await VisitorPass.findById(createdPass._id)
+      .populate("flatId", "block flatNumber")
+      .populate("createdBy", "name role");
 
-    if (resident?.email) {
+    const creator = await User.findById(req.user.id).select("name email");
+
+    if (creator?.email) {
       emitMailEvent(MAIL_EVENTS.VISITOR_PASS_CREATED, {
-        to: resident.email,
-        name: resident.name,
+        to: creator.email,
+        name: creator.name,
         visitorName: pass.visitorName,
         visitorType: pass.visitorType,
         passCode: pass.passCode,
-        flatNumber: resident.flatId?.flatNumber || "",
+        flatNumber: pass.flatId?.flatNumber || "Society / Admin Office",
         validUntil: pass.validUntil,
       });
     }
@@ -100,8 +128,10 @@ export async function createVisitorPass(req, res, next) {
 
 /**
  * GET /api/visitors
- * Residents see passes for their own flat; guards and admins see all passes.
- * Supports server-side pagination (?page, ?limit), ?scope=active|history, and ?search.
+ * Residents see passes for their own flat; guards and admins see all passes
+ * (with ?scope=mine allowing admins/staff to filter to passes they created).
+ * Supports server-side pagination (?page, ?limit), ?scope=active|history|mine,
+ * ?status, ?visitorType, ?flatId, ?dateFrom, ?dateTo, and ?search.
  */
 export async function listVisitorPasses(req, res, next) {
   try {
@@ -109,11 +139,47 @@ export async function listVisitorPasses(req, res, next) {
       req.user.role === "resident" && req.user.flatId
         ? { flatId: new mongoose.Types.ObjectId(req.user.flatId) }
         : req.user.role === "resident"
-          ? { flatId: null }
+          ? { flatId: null, createdBy: new mongoose.Types.ObjectId(req.user.id) }
           : {};
 
-    const { scope, search } = req.query;
+    const { scope, search, status, visitorType, flatId, dateFrom, dateTo } =
+      req.query;
     const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
+
+    if (status && !VISITOR_PASS_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid status filter. Allowed: ${VISITOR_PASS_STATUSES.join(", ")}.`,
+      });
+    }
+    if (visitorType && !VISITOR_TYPES.includes(visitorType)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid visitorType filter. Allowed: ${VISITOR_TYPES.join(", ")}.`,
+      });
+    }
+    if (
+      flatId &&
+      flatId !== "society" &&
+      !mongoose.Types.ObjectId.isValid(flatId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid flatId filter.",
+      });
+    }
+    if (dateFrom && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateFrom))) {
+      return res.status(400).json({
+        success: false,
+        message: "dateFrom must be in YYYY-MM-DD format.",
+      });
+    }
+    if (dateTo && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateTo))) {
+      return res.status(400).json({
+        success: false,
+        message: "dateTo must be in YYYY-MM-DD format.",
+      });
+    }
 
     const [activeVisitorsCount, totalPassesCount] = await Promise.all([
       VisitorPass.countDocuments({ ...baseMatch, status: "Checked In" }),
@@ -121,8 +187,28 @@ export async function listVisitorPasses(req, res, next) {
     ]);
 
     const scopedMatch = { ...baseMatch };
-    if (scope === "active") {
-      scopedMatch.status = "Checked In";
+    if (scope === "mine") {
+      scopedMatch.createdBy = new mongoose.Types.ObjectId(req.user.id);
+      if (status) {
+        scopedMatch.status = status;
+      }
+    } else if (scope === "active") {
+      scopedMatch.status = status
+        ? status === "Checked In"
+          ? "Checked In"
+          : "__none__"
+        : "Checked In";
+    } else if (status) {
+      scopedMatch.status = status;
+    }
+
+    if (visitorType) {
+      scopedMatch.visitorType = visitorType;
+    }
+
+    if (req.user.role !== "resident" && flatId) {
+      scopedMatch.flatId =
+        flatId === "society" ? null : new mongoose.Types.ObjectId(flatId);
     }
 
     const pipeline = [
@@ -137,8 +223,18 @@ export async function listVisitorPasses(req, res, next) {
         },
       },
       {
+        $lookup: {
+          from: "users",
+          localField: "createdBy",
+          foreignField: "_id",
+          as: "creatorDoc",
+          pipeline: [{ $project: { name: 1, role: 1 } }],
+        },
+      },
+      {
         $addFields: {
           flatId: { $ifNull: [{ $arrayElemAt: ["$flatDoc", 0] }, null] },
+          createdBy: { $ifNull: [{ $arrayElemAt: ["$creatorDoc", 0] }, null] },
           lastActivityAt:
             scope === "active"
               ? { $ifNull: ["$checkInAt", { $ifNull: ["$updatedAt", "$createdAt"] }] }
@@ -152,8 +248,19 @@ export async function listVisitorPasses(req, res, next) {
                 },
         },
       },
-      { $project: { flatDoc: 0 } },
+      { $project: { flatDoc: 0, creatorDoc: 0 } },
     ];
+
+    if (dateFrom || dateTo) {
+      const range = {};
+      if (dateFrom) {
+        range.$gte = new Date(`${dateFrom}T00:00:00.000Z`);
+      }
+      if (dateTo) {
+        range.$lte = new Date(`${dateTo}T23:59:59.999Z`);
+      }
+      pipeline.push({ $match: { lastActivityAt: range } });
+    }
 
     const trimmedSearch = typeof search === "string" ? search.trim() : "";
     if (trimmedSearch) {
@@ -167,6 +274,7 @@ export async function listVisitorPasses(req, res, next) {
             { status: regex },
             { "flatId.block": regex },
             { "flatId.flatNumber": regex },
+            { "createdBy.name": regex },
           ],
         },
       });
@@ -292,7 +400,7 @@ export async function verifyVisitorPass(req, res, next) {
           visitorName: pass.visitorName,
           visitorType: pass.visitorType,
           passCode: pass.passCode,
-          flatNumber: pass.flatId?.flatNumber || "",
+          flatNumber: pass.flatId?.flatNumber || "Society / Admin Office",
           checkInAt: pass.checkInAt,
         });
       }
@@ -316,7 +424,7 @@ export async function verifyVisitorPass(req, res, next) {
           visitorName: pass.visitorName,
           visitorType: pass.visitorType,
           passCode: pass.passCode,
-          flatNumber: pass.flatId?.flatNumber || "",
+          flatNumber: pass.flatId?.flatNumber || "Society / Admin Office",
           checkInAt: pass.checkInAt,
           checkOutAt: pass.checkOutAt,
         });

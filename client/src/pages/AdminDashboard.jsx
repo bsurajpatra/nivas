@@ -5,16 +5,19 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowRight,
   Bell,
   Building2,
   CheckCircle2,
   Eye,
+  Home,
   LayoutDashboard,
   Paperclip,
   Pin,
   Plus,
   Receipt,
   Settings2,
+  ShieldCheck,
   Trash2,
   Wrench,
 } from "lucide-react";
@@ -35,6 +38,7 @@ import TicketFilters, {
 } from "../components/TicketFilters";
 import TicketModal from "../components/TicketModal";
 import TicketTable from "../components/TicketTable";
+import VisitorPassManager from "../components/VisitorPassManager";
 import apiClient from "../api/client";
 import { env } from "../config/env";
 import {
@@ -81,6 +85,10 @@ export default function AdminDashboard() {
     totalPaid: 0,
     totalOverdue: 0,
   });
+  const [visitorCounts, setVisitorCounts] = useState({
+    activeVisitorsCount: 0,
+    totalPassesCount: 0,
+  });
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [isTicketCreateOpen, setIsTicketCreateOpen] = useState(false);
   const [ticketSearch, setTicketSearch] = useState("");
@@ -122,14 +130,31 @@ export default function AdminDashboard() {
   });
 
   const openTicketCount = adminTicketsFeed.counts?.openCount || 0;
+  const activeTicketCount = adminTicketsFeed.counts?.activeCount || 0;
+  const completedTicketCount = adminTicketsFeed.counts?.completedCount || 0;
   const unpaidDuesCount = dues.filter(
     (d) => String(d.status).toLowerCase() !== "paid"
   ).length;
+  const overdueDuesCount = dues.filter(
+    (d) => String(d.status).toLowerCase() === "overdue"
+  ).length;
   const publishedNoticeCount = adminNoticesFeed.counts?.publishedCount || 0;
+  const activeAmenitiesCount = amenities.filter(
+    (a) => (a.operationalStatus || "active") === "active"
+  ).length;
+  const pausedAmenitiesCount = amenities.length - activeAmenitiesCount;
+  const totalDuesAmount =
+    (dueSummary.totalPaid || 0) +
+    (dueSummary.totalPending || 0) +
+    (dueSummary.totalOverdue || 0);
+  const duesPaidPercent =
+    totalDuesAmount > 0
+      ? Math.round(((dueSummary.totalPaid || 0) / totalDuesAmount) * 100)
+      : 0;
 
-  // Separate sidebar items for Overview, Ticket Triage, Amenities, Notices, and Society Dues.
+  // Separate sidebar items for Overview, Ticket Triage, Amenities, Visitor Passes, Notices, and Society Dues.
   const navItems = [
-    { id: "overview", label: "Overview & KPIs", icon: LayoutDashboard },
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
     {
       id: "tickets",
       label: "Ticket Triage",
@@ -140,6 +165,11 @@ export default function AdminDashboard() {
       id: "amenities",
       label: "Amenities",
       icon: Building2,
+    },
+    {
+      id: "visitors",
+      label: "Visitor Passes",
+      icon: ShieldCheck,
     },
     {
       id: "notices",
@@ -161,12 +191,14 @@ export default function AdminDashboard() {
   useDocumentTitle(`${activeLabel} — Admin`, openTicketCount);
 
   const loadAdminData = useCallback(async () => {
-    const [techRes, flatsRes, amenitiesRes, duesRes] = await Promise.allSettled([
-      apiClient.get("/auth/technicians"),
-      apiClient.get("/auth/flats"),
-      apiClient.get("/bookings/amenities"),
-      apiClient.get("/dues"),
-    ]);
+    const [techRes, flatsRes, amenitiesRes, duesRes, visitorsRes] =
+      await Promise.allSettled([
+        apiClient.get("/auth/technicians"),
+        apiClient.get("/auth/flats"),
+        apiClient.get("/bookings/amenities"),
+        apiClient.get("/dues"),
+        apiClient.get("/visitors", { params: { page: 1, limit: 1 } }),
+      ]);
 
     if (techRes.status === "fulfilled") {
       setTechnicians(techRes.value.data?.technicians || []);
@@ -183,10 +215,22 @@ export default function AdminDashboard() {
         setDueSummary(duesRes.value.data.summary);
       }
     }
+    if (visitorsRes.status === "fulfilled" && visitorsRes.value.data?.counts) {
+      setVisitorCounts({
+        activeVisitorsCount:
+          visitorsRes.value.data.counts.activeVisitorsCount || 0,
+        totalPassesCount:
+          visitorsRes.value.data.counts.totalPassesCount || 0,
+      });
+    }
 
-    const firstRejected = [techRes, flatsRes, amenitiesRes, duesRes].find(
-      (res) => res.status === "rejected"
-    );
+    const firstRejected = [
+      techRes,
+      flatsRes,
+      amenitiesRes,
+      duesRes,
+      visitorsRes,
+    ].find((res) => res.status === "rejected");
 
     if (firstRejected) {
       setFeedback({
@@ -358,15 +402,335 @@ export default function AdminDashboard() {
           <FeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
           {activeSection === "overview" && (
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <KpiCard icon={Wrench} label="Open Tickets" value={openTicketCount} />
-              <KpiCard icon={Building2} label="Amenities" value={amenities.length} />
-              <KpiCard icon={Bell} label="Published Notices" value={publishedNoticeCount} />
-              <KpiCard icon={Receipt} label="Pending Dues" value={unpaidDuesCount} />
-            </section>
+            <div className="space-y-6">
+              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                <div>
+                  <h2 className="text-lg font-bold text-[#18222B]">
+                    Society Overview
+                  </h2>
+                  <p className="mt-0.5 text-sm text-[#5A6872]">
+                    Read-only summary of maintenance, gate visitors, amenities,
+                    notices, and monthly dues.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#18222B]">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5">
+                    <Home className="h-3.5 w-3.5 text-[#D96B43]" />
+                    {flats.length} Flats
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5">
+                    <Wrench className="h-3.5 w-3.5 text-[#1E3A4C]" />
+                    {technicians.length} Technicians
+                  </span>
+                </div>
+              </section>
+
+              <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <SummaryCard
+                  icon={Wrench}
+                  label="Open Tickets"
+                  value={openTicketCount}
+                  subtitle={`${activeTicketCount} active • ${completedTicketCount} completed`}
+                />
+                <SummaryCard
+                  icon={ShieldCheck}
+                  label="Visitors Inside"
+                  value={visitorCounts.activeVisitorsCount}
+                  subtitle={`${visitorCounts.totalPassesCount} total passes issued`}
+                />
+                <SummaryCard
+                  icon={Building2}
+                  label="Amenities"
+                  value={amenities.length}
+                  subtitle={`${activeAmenitiesCount} active • ${pausedAmenitiesCount} paused`}
+                />
+                <SummaryCard
+                  icon={Receipt}
+                  label="Pending Dues"
+                  value={unpaidDuesCount}
+                  subtitle={`₹${(dueSummary.totalPending || 0) + (dueSummary.totalOverdue || 0)} outstanding`}
+                />
+              </section>
+
+              <section className="grid gap-6 lg:grid-cols-2">
+                <div className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+                      <Wrench className="h-4 w-4 text-[#D96B43]" />
+                      Maintenance Summary
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection("tickets")}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#D96B43] hover:underline"
+                    >
+                      Ticket Triage
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="mb-4 grid grid-cols-3 gap-2.5 text-center">
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Open
+                      </p>
+                      <p className="mt-0.5 text-lg font-bold text-[#18222B]">
+                        {openTicketCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        In Progress
+                      </p>
+                      <p className="mt-0.5 text-lg font-bold text-[#18222B]">
+                        {activeTicketCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Completed
+                      </p>
+                      <p className="mt-0.5 text-lg font-bold text-[#18222B]">
+                        {completedTicketCount}
+                      </p>
+                    </div>
+                  </div>
+
+                  {adminTicketsFeed.items.length === 0 ? (
+                    <p className="text-sm text-[#5A6872]">
+                      No maintenance tickets recorded yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {adminTicketsFeed.items.slice(0, 3).map((ticket) => (
+                        <div
+                          key={ticket._id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-[#18222B]">
+                              {ticket.title}
+                            </p>
+                            <p className="text-xs text-[#5A6872]">
+                              #{String(ticket._id).slice(-6).toUpperCase()} •{" "}
+                              {ticket.flatId?.flatNumber
+                                ? `Flat ${ticket.flatId.flatNumber}`
+                                : "Society"}{" "}
+                              • {ticket.category}
+                            </p>
+                          </div>
+                          <StatusBadge status={ticket.status} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+                      <Receipt className="h-4 w-4 text-[#D96B43]" />
+                      Dues Collection Summary
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection("dues")}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#D96B43] hover:underline"
+                    >
+                      Society Dues
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="mb-4">
+                    <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+                      <span className="text-[#5A6872]">Collection Rate</span>
+                      <span className="text-[#18222B]">{duesPaidPercent}%</span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#F1ECE4]">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${duesPaidPercent}%`,
+                          backgroundColor: "var(--brand-secondary)",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Collected
+                      </p>
+                      <p className="mt-1 text-base font-bold text-[#15803D]">
+                        ₹{dueSummary.totalPaid || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Pending
+                      </p>
+                      <p className="mt-1 text-base font-bold text-[#B45309]">
+                        ₹{dueSummary.totalPending || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Overdue
+                      </p>
+                      <p className="mt-1 text-base font-bold text-[#B91C1C]">
+                        ₹{dueSummary.totalOverdue || 0}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-xs text-[#5A6872]">
+                    {dues.length} billing record(s) tracked • {unpaidDuesCount}{" "}
+                    unpaid ({overdueDuesCount} overdue)
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+                      <Building2 className="h-4 w-4 text-[#D96B43]" />
+                      Amenities & Gate Snapshot
+                    </h3>
+                    <div className="flex items-center gap-3 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("amenities")}
+                        className="inline-flex items-center gap-1 text-[#D96B43] hover:underline"
+                      >
+                        Amenities
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("visitors")}
+                        className="inline-flex items-center gap-1 text-[#1E3A4C] hover:underline"
+                      >
+                        Visitor Passes
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5 text-center">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Active
+                      </p>
+                      <p className="mt-0.5 text-base font-bold text-[#18222B]">
+                        {activeAmenitiesCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5 text-center">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Paused
+                      </p>
+                      <p className="mt-0.5 text-base font-bold text-[#18222B]">
+                        {pausedAmenitiesCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5 text-center">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Inside Gate
+                      </p>
+                      <p className="mt-0.5 text-base font-bold text-[#18222B]">
+                        {visitorCounts.activeVisitorsCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-2.5 text-center">
+                      <p className="text-[11px] font-semibold uppercase text-[#5A6872]">
+                        Passes
+                      </p>
+                      <p className="mt-0.5 text-base font-bold text-[#18222B]">
+                        {visitorCounts.totalPassesCount}
+                      </p>
+                    </div>
+                  </div>
+
+                  {amenities.length === 0 ? (
+                    <p className="text-sm text-[#5A6872]">
+                      No amenities configured yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {amenities.slice(0, 3).map((amenity) => (
+                        <div
+                          key={amenity._id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] px-3.5 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-[#18222B]">
+                              {amenity.name}
+                            </p>
+                            <p className="text-xs text-[#5A6872]">
+                              {formatTimeDisplay(amenity.openTime)} –{" "}
+                              {formatTimeDisplay(amenity.closeTime)} •{" "}
+                              {amenity.slotDurationMins}m slots
+                            </p>
+                          </div>
+                          <StatusBadge
+                            status={amenity.operationalStatus || "active"}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+                      <Bell className="h-4 w-4 text-[#D96B43]" />
+                      Recent Notices ({publishedNoticeCount} Published)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection("notices")}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#D96B43] hover:underline"
+                    >
+                      All Notices
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {adminNoticesFeed.items.length === 0 ? (
+                    <p className="text-sm text-[#5A6872]">
+                      No notices published yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {adminNoticesFeed.items.slice(0, 3).map((notice) => (
+                        <div
+                          key={notice._id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-[#18222B]">
+                              {notice.title}
+                            </p>
+                            <p className="text-xs text-[#5A6872]">
+                              {notice.category} •{" "}
+                              {new Date(
+                                notice.publishedAt || notice.createdAt
+                              ).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <StatusBadge status={notice.audienceVisibility} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
           )}
 
-          {(activeSection === "overview" || activeSection === "tickets") && (
+          {activeSection === "tickets" && (
             <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
               <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <h2 className="text-base font-bold text-[#18222B]">
@@ -624,6 +988,15 @@ export default function AdminDashboard() {
               </section>
             );
           })()}
+
+          {activeSection === "visitors" && (
+            <VisitorPassManager
+              mode="admin"
+              flats={flats}
+              onFeedback={setFeedback}
+              onClearFeedback={clearFeedback}
+            />
+          )}
 
           {activeSection === "notices" && (
             <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
@@ -966,7 +1339,7 @@ export default function AdminDashboard() {
   );
 }
 
-function KpiCard({ icon: Icon, label, value }) {
+function SummaryCard({ icon: Icon, label, value, subtitle }) {
   return (
     <div className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
       <div className="flex items-center justify-between">
@@ -976,6 +1349,7 @@ function KpiCard({ icon: Icon, label, value }) {
         <Icon className="h-4 w-4 text-[#D96B43]" />
       </div>
       <p className="mt-2 text-3xl font-bold text-[#18222B]">{value}</p>
+      {subtitle && <p className="mt-1 text-xs text-[#5A6872]">{subtitle}</p>}
     </div>
   );
 }

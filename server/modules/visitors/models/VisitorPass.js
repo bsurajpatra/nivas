@@ -2,7 +2,7 @@
  * Mongoose model for resident-issued gate visitor passes.
  *
  * Allowed state transitions & permitted roles:
- *   Expected (resident) -> Checked In (guard) -> Checked Out (guard)
+ *   Expected (resident/admin) -> Checked In (guard/admin) -> Checked Out (guard/admin)
  *   Expected -> Expired (when validUntil elapses before check-in)
  */
 import mongoose from "mongoose";
@@ -27,7 +27,7 @@ const visitorPassSchema = new mongoose.Schema(
     flatId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Flat",
-      required: [true, "Flat reference is required"],
+      default: null,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

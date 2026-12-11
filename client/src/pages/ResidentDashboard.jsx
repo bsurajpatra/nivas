@@ -29,7 +29,7 @@ import TicketFilters, {
 } from "../components/TicketFilters";
 import TicketModal from "../components/TicketModal";
 import TicketTable from "../components/TicketTable";
-import VisitorPassModal from "../components/VisitorPassModal";
+import VisitorPassManager from "../components/VisitorPassManager";
 import apiClient from "../api/client";
 import {
   extractErrorMessage,
@@ -53,9 +53,6 @@ export default function ResidentDashboard() {
   const [modalMode, setModalMode] = useState("create");
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
-
-  const [visitorSearch, setVisitorSearch] = useState("");
-  const [isVisitorModalOpen, setIsVisitorModalOpen] = useState(false);
 
   const [dues, setDues] = useState([]);
   const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
@@ -84,17 +81,6 @@ export default function ResidentDashboard() {
         setOpenTicketsCount(nextCounts.unverifiedCount);
       }
     },
-  });
-
-  const residentPassesFeed = useServerFeed({
-    endpoint: "/visitors",
-    itemsKey: "passes",
-    search: visitorSearch,
-    extraParams: { scope: "history" },
-    pageSize: 5,
-    enabled: activeTab === "visitors",
-    errorMessage: "Unable to load issued visitor passes.",
-    onError: (message) => setFeedback({ type: "error", message }),
   });
 
   const unpaidDuesCount = dues.filter(
@@ -233,16 +219,6 @@ export default function ResidentDashboard() {
         message: err.response?.data?.message || "Unable to verify fix.",
       });
     }
-  };
-
-  const handleCreateVisitorPass = async ({ visitorName, visitorType }) => {
-    clearFeedback();
-    await apiClient.post("/visitors", { visitorName, visitorType });
-    setFeedback({
-      type: "success",
-      message: "6-digit visitor pass generated (valid for 24 hours).",
-    });
-    residentPassesFeed.refresh();
   };
 
   const handlePayDue = async (dueId) => {
@@ -482,126 +458,11 @@ export default function ResidentDashboard() {
           )}
 
           {activeTab === "visitors" && (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <h2 className="text-base font-bold text-[#18222B]">
-                  Issued Visitor Passes
-                </h2>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <SearchBar
-                    value={visitorSearch}
-                    onChange={setVisitorSearch}
-                    placeholder="Search visitor, type, code, status..."
-                    ariaLabel="Search issued visitor passes"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setIsVisitorModalOpen(true)}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
-                    style={{ backgroundColor: "var(--brand-primary)" }}
-                  >
-                    <Plus className="h-4 w-4" />
-                    Create Visitor Pass
-                  </button>
-                </div>
-              </div>
-
-              {residentPassesFeed.isInitialLoading &&
-              residentPassesFeed.items.length === 0 ? (
-                <DottedLoader label="Loading visitor passes..." />
-              ) : residentPassesFeed.items.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  {residentPassesFeed.hasActiveSearch
-                    ? "No visitor passes match your search."
-                    : "No visitor passes generated yet."}
-                </p>
-              ) : (
-                <>
-                  <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
-                    <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
-                      <thead className="bg-[#FAF8F4]">
-                        <tr>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Visitor
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Type
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Gate Code
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Check-In
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Check-Out
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Status
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2DBD0] bg-white">
-                        {residentPassesFeed.items.map((pass) => (
-                          <tr
-                            key={pass._id}
-                            className="transition hover:bg-[#FAF8F4]/75"
-                          >
-                            <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#18222B]">
-                              {pass.visitorName}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                              {pass.visitorType}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold tracking-wider text-[#D96B43]">
-                              {pass.passCode}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                              {pass.checkInAt
-                                ? new Date(pass.checkInAt).toLocaleString()
-                                : "—"}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                              {pass.checkOutAt
-                                ? new Date(pass.checkOutAt).toLocaleString()
-                                : "—"}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3">
-                              <StatusBadge status={pass.status} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {(residentPassesFeed.hasMore ||
-                    residentPassesFeed.isLoadingMore) && (
-                    <div ref={residentPassesFeed.sentinelRef}>
-                      <DottedLoader />
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
+            <VisitorPassManager
+              mode="resident"
+              onFeedback={setFeedback}
+              onClearFeedback={clearFeedback}
+            />
           )}
 
           {activeTab === "dues" && (
@@ -669,12 +530,6 @@ export default function ResidentDashboard() {
         onClose={() => setIsTicketModalOpen(false)}
         onSubmitCreate={handleCreateTicket}
         onVerifyFix={handleVerifyFix}
-      />
-
-      <VisitorPassModal
-        isOpen={isVisitorModalOpen}
-        onClose={() => setIsVisitorModalOpen(false)}
-        onSubmit={handleCreateVisitorPass}
       />
 
       <BookAmenityModal

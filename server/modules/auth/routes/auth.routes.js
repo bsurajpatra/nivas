@@ -32,6 +32,6 @@ router.patch("/avatar", authenticate, upload.single("avatar"), updateAvatar);
 router.delete("/avatar", authenticate, removeAvatar);
 router.patch("/change-password", authenticate, changePassword);
 router.get("/technicians", authenticate, authorizeRoles("admin"), listTechnicians);
-router.get("/flats", authenticate, authorizeRoles("admin"), listFlats);
+router.get("/flats", authenticate, authorizeRoles("admin", "guard"), listFlats);
 
 export default router;

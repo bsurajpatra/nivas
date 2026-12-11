@@ -25,6 +25,7 @@ export default function GuardGate() {
 
   const [activeVisitorsCount, setActiveVisitorsCount] = useState(0);
   const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
+  const [flats, setFlats] = useState([]);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   const navItems = [
@@ -50,9 +51,10 @@ export default function GuardGate() {
   useDocumentTitle(`${activeLabel} — Gate`, activeVisitorsCount);
 
   const loadGateCounts = useCallback(async () => {
-    const [passesRes, noticesRes] = await Promise.allSettled([
+    const [passesRes, noticesRes, flatsRes] = await Promise.allSettled([
       apiClient.get("/visitors", { params: { page: 1, limit: 1 } }),
       apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
+      apiClient.get("/auth/flats"),
     ]);
 
     if (passesRes.status === "fulfilled") {
@@ -79,6 +81,10 @@ export default function GuardGate() {
           "Unable to load notices."
         ),
       });
+    }
+
+    if (flatsRes.status === "fulfilled") {
+      setFlats(flatsRes.value.data?.flats || []);
     }
   }, [setFeedback]);
 
@@ -111,6 +117,7 @@ export default function GuardGate() {
           {(activeSection === "verify" || activeSection === "history") && (
             <VisitorPassManager
               mode={activeSection}
+              flats={flats}
               onActiveCountChange={setActiveVisitorsCount}
               onFeedback={setFeedback}
               onClearFeedback={clearFeedback}
