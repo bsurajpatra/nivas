@@ -9,9 +9,11 @@ import {
   cancelBooking,
   createAmenity,
   createBooking,
+  getAmenityMonthSummary,
   getSlots,
   listAmenities,
   listBookings,
+  rescheduleBooking,
   updateAmenity,
   updateAmenityVisibility,
 } from "../controllers/bookingController.js";
@@ -39,9 +41,11 @@ router.patch(
   authorizeRoles("admin"),
   updateAmenityVisibility
 );
+router.get("/month-summary", authenticate, getAmenityMonthSummary);
 router.get("/slots", authenticate, getSlots);
 router.get("/", authenticate, authorizeRoles("resident", "admin"), listBookings);
 router.post("/", authenticate, authorizeRoles("resident"), createBooking);
+router.patch("/:id/reschedule", authenticate, authorizeRoles("resident", "admin"), rescheduleBooking);
 router.patch("/:id/cancel", authenticate, authorizeRoles("resident", "admin"), cancelBooking);
 
 export default router;

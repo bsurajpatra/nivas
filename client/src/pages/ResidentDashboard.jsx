@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
+import BookAmenityModal from "../components/BookAmenityModal";
 import DottedLoader from "../components/DottedLoader";
 import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
@@ -21,13 +22,11 @@ import NoticeFeed from "../components/NoticeFeed";
 import ProfilePanel from "../components/ProfilePanel";
 import SearchBar from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
-import SlotGrid, { DEFAULT_TIME_SLOTS } from "../components/SlotGrid";
 import StatusBadge from "../components/StatusBadge";
 import TicketDetailsModal from "../components/TicketDetailsModal";
 import TicketModal from "../components/TicketModal";
 import VisitorPassModal from "../components/VisitorPassModal";
 import apiClient from "../api/client";
-import { env } from "../config/env";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -41,16 +40,8 @@ export default function ResidentDashboard() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   const [amenities, setAmenities] = useState([]);
-  const [bookings, setBookings] = useState([]);
-  const [slots, setSlots] = useState(DEFAULT_TIME_SLOTS);
-  const [bookedSlots, setBookedSlots] = useState([]);
-  const [slotUnavailableMessage, setSlotUnavailableMessage] = useState("");
-  const [slotRefreshTick, setSlotRefreshTick] = useState(0);
-  const [selectedAmenityId, setSelectedAmenityId] = useState("");
-  const [selectedDate, setSelectedDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
-  );
-  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [isBookAmenityModalOpen, setIsBookAmenityModalOpen] = useState(false);
+  const [reschedulingBooking, setReschedulingBooking] = useState(null);
 
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [ticketSearch, setTicketSearch] = useState("");
@@ -65,6 +56,15 @@ export default function ResidentDashboard() {
   const [dues, setDues] = useState([]);
   const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
+
+  const residentBookingsFeed = useServerFeed({
+    endpoint: "/bookings",
+    itemsKey: "bookings",
+    pageSize: 5,
+    enabled: activeTab === "bookings",
+    errorMessage: "Unable to load amenity bookings.",
+    onError: (message) => setFeedback({ type: "error", message }),
+  });
 
   const residentTicketsFeed = useServerFeed({
     endpoint: "/tickets",
@@ -128,31 +128,16 @@ export default function ResidentDashboard() {
 
   const loadDashboardData = useCallback(async () => {
     try {
-      const [
-        amenitiesRes,
-        bookingsRes,
-        ticketsRes,
-        duesRes,
-        noticesRes,
-      ] = await Promise.allSettled([
-        apiClient.get("/bookings/amenities"),
-        apiClient.get("/bookings"),
-        apiClient.get("/tickets", { params: { page: 1, limit: 1 } }),
-        apiClient.get("/dues"),
-        apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
-      ]);
+      const [amenitiesRes, ticketsRes, duesRes, noticesRes] =
+        await Promise.allSettled([
+          apiClient.get("/bookings/amenities"),
+          apiClient.get("/tickets", { params: { page: 1, limit: 1 } }),
+          apiClient.get("/dues"),
+          apiClient.get("/notices", { params: { page: 1, limit: 1 } }),
+        ]);
 
       if (amenitiesRes.status === "fulfilled") {
-        const list = amenitiesRes.value.data?.amenities || [];
-        setAmenities(list);
-        if (list.length > 0 && !list.some((a) => a._id === selectedAmenityId)) {
-          setSelectedAmenityId(list[0]._id);
-        } else if (list.length === 0) {
-          setSelectedAmenityId("");
-        }
-      }
-      if (bookingsRes.status === "fulfilled") {
-        setBookings(bookingsRes.value.data?.bookings || []);
+        setAmenities(amenitiesRes.value.data?.amenities || []);
       }
       if (ticketsRes.status === "fulfilled") {
         setOpenTicketsCount(ticketsRes.value.data?.counts?.unverifiedCount || 0);
@@ -166,7 +151,6 @@ export default function ResidentDashboard() {
 
       const firstRejected = [
         amenitiesRes,
-        bookingsRes,
         ticketsRes,
         duesRes,
         noticesRes,
@@ -190,69 +174,28 @@ export default function ResidentDashboard() {
         ),
       });
     }
-  }, [selectedAmenityId, setFeedback]);
+  }, [setFeedback]);
 
   useEffect(() => {
     loadDashboardData();
   }, [loadDashboardData]);
 
-  // Refresh available vs booked slots whenever the selected amenity or date changes.
-  useEffect(() => {
-    if (!selectedAmenityId || !selectedDate) {
-      setBookedSlots([]);
-      setSlotUnavailableMessage("");
-      return;
-    }
-    apiClient
-      .get("/bookings/slots", {
-        params: { amenityId: selectedAmenityId, date: selectedDate },
-      })
-      .then(({ data }) => {
-        setSlots(Array.isArray(data?.slots) ? data.slots : []);
-        setBookedSlots(data?.bookedStartTimes || []);
-        setSlotUnavailableMessage(data?.unavailableMessage || "");
-      })
-      .catch((err) => {
-        setBookedSlots([]);
-        setSlotUnavailableMessage("");
-        setFeedback({
-          type: "error",
-          message: extractErrorMessage(err, "Unable to load amenity slots."),
-        });
-      });
-  }, [selectedAmenityId, selectedDate, slotRefreshTick, setFeedback]);
-
-  const handleBookSlot = async () => {
-    if (!selectedAmenityId || !selectedSlot) return;
-    setFeedback({ type: "", message: "" });
-    try {
-      await apiClient.post("/bookings", {
-        amenityId: selectedAmenityId,
-        date: selectedDate,
-        startTime: selectedSlot.startTime,
-        endTime: selectedSlot.endTime,
-      });
-      setSelectedSlot(null);
-      setFeedback({
-        type: "success",
-        message: "Amenity slot booked successfully.",
-      });
-      setSlotRefreshTick((t) => t + 1);
-      loadDashboardData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || "Failed to book slot.",
-      });
-    }
+  const handleBookingConfirmed = (action = "created") => {
+    setFeedback({
+      type: "success",
+      message:
+        action === "rescheduled"
+          ? "Amenity booking rescheduled successfully."
+          : "Amenity slot booked successfully.",
+    });
+    residentBookingsFeed.refresh();
   };
 
   const handleCancelBooking = async (bookingId) => {
     try {
       await apiClient.patch(`/bookings/${bookingId}/cancel`);
       setFeedback({ type: "success", message: "Booking cancelled." });
-      setSlotRefreshTick((t) => t + 1);
-      loadDashboardData();
+      residentBookingsFeed.refresh();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -313,8 +256,6 @@ export default function ResidentDashboard() {
     }
   };
 
-  const selectedAmenity = amenities.find((a) => a._id === selectedAmenityId);
-
   return (
     <div className="flex min-h-screen">
       <Sidebar
@@ -342,169 +283,127 @@ export default function ResidentDashboard() {
           />
 
           {activeTab === "bookings" && (
-            <div className="grid gap-6 lg:grid-cols-3">
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5 lg:col-span-2">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-base font-bold text-[#18222B]">
-                    Book an Amenity Slot
-                  </h2>
-                  {selectedAmenity && (
-                    <span className="text-xs font-medium text-[#5A6872]">
-                      Monthly cap: {selectedAmenity.maxBookingsPerFlatPerMonth ?? 4} slot(s)
-                    </span>
-                  )}
-                </div>
-
-                {selectedAmenity && (
-                  <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3">
-                    {selectedAmenity.imageUrl && (
-                      <img
-                        src={`${env.apiBaseUrl}${selectedAmenity.imageUrl}`}
-                        alt={selectedAmenity.name}
-                        className="h-16 w-24 shrink-0 rounded-lg border border-[#E2DBD0] object-cover"
-                      />
-                    )}
-                    <div className="min-w-0 flex-1 text-xs text-[#5A6872]">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-[#18222B]">
-                          {selectedAmenity.name}
-                        </span>
-                        <StatusBadge
-                          status={selectedAmenity.operationalStatus || "active"}
-                        />
-                      </div>
-                      <p className="mt-0.5">
-                        {String(selectedAmenity.openHour ?? 0).padStart(2, "0")}:
-                        {String(selectedAmenity.openMinute ?? 0).padStart(2, "0")}{" "}
-                        –{" "}
-                        {String(selectedAmenity.closeHour ?? 0).padStart(2, "0")}:
-                        {String(selectedAmenity.closeMinute ?? 0).padStart(2, "0")}{" "}
-                        • {selectedAmenity.slotDurationMins}m slots
-                        {Array.isArray(selectedAmenity.availableDays) &&
-                          selectedAmenity.availableDays.length > 0 &&
-                          selectedAmenity.availableDays.length < 7 &&
-                          ` • Open: ${selectedAmenity.availableDays.join(", ")}`}
-                      </p>
-                      {selectedAmenity.description && (
-                        <p className="mt-0.5 text-[#18222B]">
-                          {selectedAmenity.description}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="mb-4 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold uppercase text-[#5A6872]">
-                      Amenity
-                    </label>
-                    <select
-                      value={selectedAmenityId}
-                      onChange={(e) => {
-                        setSelectedAmenityId(e.target.value);
-                        setSelectedSlot(null);
-                      }}
-                      className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
-                    >
-                      {amenities.length === 0 ? (
-                        <option value="">No active resident amenities available</option>
-                      ) : (
-                        amenities.map((amenity) => (
-                          <option key={amenity._id} value={amenity._id}>
-                            {amenity.name}
-                            {amenity.operationalStatus === "paused"
-                              ? " (Paused)"
-                              : ""}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold uppercase text-[#5A6872]">
-                      Date
-                    </label>
-                    <input
-                      type="date"
-                      value={selectedDate}
-                      onChange={(e) => {
-                        setSelectedDate(e.target.value);
-                        setSelectedSlot(null);
-                      }}
-                      className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-
-                {slotUnavailableMessage ? (
-                  <p className="rounded-xl border border-[#FEF3C7] bg-[#FEF3C7]/60 px-4 py-3 text-sm font-medium text-[#B45309]">
-                    {slotUnavailableMessage}
-                  </p>
-                ) : slots.length === 0 ? (
-                  <p className="text-sm text-[#5A6872]">
-                    No slots available for the selected schedule.
-                  </p>
-                ) : (
-                  <SlotGrid
-                    slots={slots}
-                    bookedStartTimes={bookedSlots}
-                    selectedStartTime={selectedSlot?.startTime}
-                    onSelectSlot={setSelectedSlot}
-                  />
-                )}
-
-                <div className="mt-4 flex justify-end">
-                  <button
-                    type="button"
-                    disabled={!selectedAmenityId || !selectedSlot}
-                    onClick={handleBookSlot}
-                    className="rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition disabled:opacity-50"
-                    style={{ backgroundColor: "var(--brand-primary)" }}
-                  >
-                    Confirm Booking
-                  </button>
-                </div>
-              </section>
-
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-                <h2 className="mb-4 text-base font-bold text-[#18222B]">
-                  My Bookings
+            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="text-base font-bold text-[#18222B]">
+                  My Amenity Bookings
                 </h2>
-                <div className="space-y-3">
-                  {bookings.length === 0 ? (
-                    <p className="text-sm text-[#5A6872]">No bookings found yet.</p>
-                  ) : (
-                    bookings.map((booking) => (
-                      <div
-                        key={booking._id}
-                        className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-[#18222B]">
-                            {booking.amenityId?.name || "Amenity"}
-                          </span>
-                          <StatusBadge status={booking.status} />
-                        </div>
-                        <p className="mt-1 text-xs text-[#5A6872]">
-                          {booking.date} • {booking.startTime} – {booking.endTime}
-                        </p>
-                        {String(booking.status).toLowerCase() === "confirmed" && (
-                          <button
-                            type="button"
-                            onClick={() => handleCancelBooking(booking._id)}
-                            className="mt-2 text-xs font-semibold text-[#B91C1C] hover:underline"
+                <button
+                  type="button"
+                  onClick={() => setIsBookAmenityModalOpen(true)}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                  style={{ backgroundColor: "var(--brand-primary)" }}
+                >
+                  <Plus className="h-4 w-4" />
+                  Book an Amenity
+                </button>
+              </div>
+
+              {residentBookingsFeed.isInitialLoading &&
+              residentBookingsFeed.items.length === 0 ? (
+                <DottedLoader label="Loading your bookings..." />
+              ) : residentBookingsFeed.items.length === 0 ? (
+                <p className="text-sm text-[#5A6872]">
+                  No amenity bookings found yet. Click Book an Amenity to reserve a slot.
+                </p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+                    <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+                      <thead className="bg-[#FAF8F4]">
+                        <tr>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
                           >
-                            Cancel booking
-                          </button>
-                        )}
-                      </div>
-                    ))
+                            Amenity
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Date
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Time Slot
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Status
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Action
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                        {residentBookingsFeed.items.map((booking) => (
+                          <tr
+                            key={booking._id}
+                            className="transition hover:bg-[#FAF8F4]/75"
+                          >
+                            <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#18222B]">
+                              {booking.amenityId?.name || "Amenity"}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#18222B]">
+                              {booking.date}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                              {booking.startTime} – {booking.endTime}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <StatusBadge status={booking.status} />
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                              {String(booking.status).toLowerCase() ===
+                              "confirmed" ? (
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReschedulingBooking(booking)
+                                    }
+                                    className="rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold text-[#1E3A4C] transition hover:bg-[#F1ECE4]"
+                                  >
+                                    Reschedule
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCancelBooking(booking._id)
+                                    }
+                                    className="rounded-lg border border-[#FEE2E2] bg-[#FEE2E2]/60 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition hover:bg-[#FEE2E2]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-[#5A6872]">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {(residentBookingsFeed.hasMore ||
+                    residentBookingsFeed.isLoadingMore) && (
+                    <div ref={residentBookingsFeed.sentinelRef}>
+                      <DottedLoader />
+                    </div>
                   )}
-                </div>
-              </section>
-            </div>
+                </>
+              )}
+            </section>
           )}
 
           {activeTab === "tickets" && (
@@ -888,6 +787,18 @@ export default function ResidentDashboard() {
         isOpen={isVisitorModalOpen}
         onClose={() => setIsVisitorModalOpen(false)}
         onSubmit={handleCreateVisitorPass}
+      />
+
+      <BookAmenityModal
+        isOpen={isBookAmenityModalOpen || Boolean(reschedulingBooking)}
+        mode={reschedulingBooking ? "reschedule" : "book"}
+        booking={reschedulingBooking}
+        amenities={amenities}
+        onClose={() => {
+          setIsBookAmenityModalOpen(false);
+          setReschedulingBooking(null);
+        }}
+        onBookingConfirmed={handleBookingConfirmed}
       />
     </div>
   );

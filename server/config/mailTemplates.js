@@ -517,6 +517,93 @@ export function noticePublishedTemplate({ name, title, portalUrl }) {
   };
 }
 
+/**
+ * Sent to the resident when an amenity slot booking is confirmed.
+ */
+export function bookingConfirmedTemplate({
+  name,
+  amenityName,
+  flatNumber,
+  date,
+  startTime,
+  endTime,
+}) {
+  return buildTicketTemplate({
+    recipientName: name || "Resident",
+    heading: "Amenity Booking Confirmed",
+    subject: `Booking Confirmed — ${amenityName} (${date})`,
+    intro: "Your amenity slot booking has been confirmed:",
+    rows: [
+      ["Amenity", amenityName],
+      ["Flat", flatNumber || "—"],
+      ["Date", date],
+      ["Time Slot", `${startTime} – ${endTime}`],
+      ["Status", "Confirmed"],
+    ],
+  });
+}
+
+/**
+ * Sent to the resident when an admin cancels their amenity booking.
+ */
+export function bookingCancelledByAdminTemplate({
+  name,
+  amenityName,
+  flatNumber,
+  date,
+  startTime,
+  endTime,
+  issuedBy,
+}) {
+  return buildTicketTemplate({
+    recipientName: name || "Resident",
+    heading: "Amenity Booking Cancelled",
+    subject: `Amenity Booking Cancelled — ${amenityName} (${date})`,
+    intro: "Your amenity slot reservation has been cancelled by an administrator:",
+    rows: [
+      ["Amenity", amenityName],
+      ["Flat", flatNumber || "—"],
+      ["Date", date],
+      ["Time Slot", `${startTime} – ${endTime}`],
+      ["Status", "Cancelled"],
+      ["Cancelled By", formatActorLabel(issuedBy)],
+    ],
+  });
+}
+
+/**
+ * Sent to the resident when a booking slot is rescheduled (by the resident or an admin).
+ */
+export function bookingRescheduledTemplate({
+  name,
+  amenityName,
+  flatNumber,
+  oldDate,
+  oldStartTime,
+  oldEndTime,
+  newDate,
+  newStartTime,
+  newEndTime,
+  issuedBy,
+}) {
+  return buildTicketTemplate({
+    recipientName: name || "Resident",
+    heading: "Amenity Booking Rescheduled",
+    subject: `Booking Rescheduled — ${amenityName} (${newDate})`,
+    intro: issuedBy
+      ? "Your amenity slot reservation has been rescheduled by an administrator:"
+      : "Your amenity slot reservation has been rescheduled:",
+    rows: [
+      ["Amenity", amenityName],
+      ["Flat", flatNumber || "—"],
+      ["Previous Slot", `${oldDate} • ${oldStartTime} – ${oldEndTime}`],
+      ["New Slot", `${newDate} • ${newStartTime} – ${newEndTime}`],
+      ["Status", "Confirmed (Rescheduled)"],
+      ["Updated By", formatActorLabel(issuedBy)],
+    ],
+  });
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
@@ -531,6 +618,9 @@ export const mailTemplates = Object.freeze({
   ticketResolved: ticketResolvedTemplate,
   ticketVerified: ticketVerifiedTemplate,
   noticePublished: noticePublishedTemplate,
+  bookingConfirmed: bookingConfirmedTemplate,
+  bookingCancelledByAdmin: bookingCancelledByAdminTemplate,
+  bookingRescheduled: bookingRescheduledTemplate,
 });
 
 export default mailTemplates;

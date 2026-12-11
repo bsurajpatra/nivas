@@ -21,6 +21,9 @@ export const MAIL_EVENTS = Object.freeze({
   TICKET_RESOLVED: "mail:ticketResolved",
   TICKET_VERIFIED: "mail:ticketVerified",
   NOTICE_PUBLISHED: "mail:noticePublished",
+  BOOKING_CONFIRMED: "mail:bookingConfirmed",
+  BOOKING_CANCELLED_BY_ADMIN: "mail:bookingCancelledByAdmin",
+  BOOKING_RESCHEDULED: "mail:bookingRescheduled",
 });
 
 const mailTransporter = nodemailer.createTransport({
@@ -185,6 +188,30 @@ const MAIL_BUILDERS = Object.freeze({
       title: payload.title,
       portalUrl: env.clientUrl,
     });
+  },
+  [MAIL_EVENTS.BOOKING_CONFIRMED]: (payload) => {
+    if (!payload?.amenityName || !payload?.date || !payload?.startTime) {
+      throw new Error(
+        "amenityName, date, and startTime are required for bookingConfirmed mail event."
+      );
+    }
+    return mailTemplates.bookingConfirmed(payload);
+  },
+  [MAIL_EVENTS.BOOKING_CANCELLED_BY_ADMIN]: (payload) => {
+    if (!payload?.amenityName || !payload?.date || !payload?.startTime) {
+      throw new Error(
+        "amenityName, date, and startTime are required for bookingCancelledByAdmin mail event."
+      );
+    }
+    return mailTemplates.bookingCancelledByAdmin(payload);
+  },
+  [MAIL_EVENTS.BOOKING_RESCHEDULED]: (payload) => {
+    if (!payload?.amenityName || !payload?.newDate || !payload?.newStartTime) {
+      throw new Error(
+        "amenityName, newDate, and newStartTime are required for bookingRescheduled mail event."
+      );
+    }
+    return mailTemplates.bookingRescheduled(payload);
   },
 });
 

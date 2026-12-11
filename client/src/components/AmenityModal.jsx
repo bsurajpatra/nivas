@@ -23,6 +23,7 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useServerFeed } from "../hooks/useServerFeed";
+import BookAmenityModal from "./BookAmenityModal";
 import DottedLoader from "./DottedLoader";
 import FeedbackBanner from "./FeedbackBanner";
 import StatusBadge from "./StatusBadge";
@@ -71,6 +72,7 @@ export default function AmenityModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState(null);
+  const [reschedulingBooking, setReschedulingBooking] = useState(null);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
   // Sync form state whenever the modal opens or target amenity changes.
@@ -78,6 +80,7 @@ export default function AmenityModal({
     if (!isOpen) return;
     clearFeedback();
     setActiveTab("settings");
+    setReschedulingBooking(null);
     setImageFile(null);
     setRemoveExistingImage(false);
 
@@ -129,9 +132,9 @@ export default function AmenityModal({
     return () => URL.revokeObjectURL(objectUrl);
   }, [imageFile]);
 
-  // Close modal on Escape key press.
+  // Close modal on Escape key press (let nested reschedule modal close first).
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen || reschedulingBooking) return undefined;
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
         onClose?.();
@@ -139,7 +142,7 @@ export default function AmenityModal({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, reschedulingBooking, onClose]);
 
   const bookingsFeed = useServerFeed({
     endpoint: "/bookings",
@@ -819,18 +822,29 @@ export default function AmenityModal({
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             {booking.status === "confirmed" ? (
-                              <button
-                                type="button"
-                                disabled={cancellingId === booking._id}
-                                onClick={() =>
-                                  handleAdminCancelBooking(booking._id)
-                                }
-                                className="rounded-lg border border-[#FEE2E2] bg-[#FEE2E2]/60 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition hover:bg-[#FEE2E2] disabled:opacity-50"
-                              >
-                                {cancellingId === booking._id
-                                  ? "Cancelling..."
-                                  : "Cancel"}
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReschedulingBooking(booking)
+                                  }
+                                  className="rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold text-[#1E3A4C] transition hover:bg-[#F1ECE4]"
+                                >
+                                  Reschedule
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={cancellingId === booking._id}
+                                  onClick={() =>
+                                    handleAdminCancelBooking(booking._id)
+                                  }
+                                  className="rounded-lg border border-[#FEE2E2] bg-[#FEE2E2]/60 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition hover:bg-[#FEE2E2] disabled:opacity-50"
+                                >
+                                  {cancellingId === booking._id
+                                    ? "Cancelling..."
+                                    : "Cancel"}
+                                </button>
+                              </div>
                             ) : (
                               <span className="text-xs text-[#5A6872]">—</span>
                             )}
@@ -851,6 +865,21 @@ export default function AmenityModal({
           </div>
         )}
       </div>
+
+      <BookAmenityModal
+        isOpen={Boolean(reschedulingBooking)}
+        mode="reschedule"
+        booking={reschedulingBooking}
+        amenities={amenity ? [amenity] : []}
+        onClose={() => setReschedulingBooking(null)}
+        onBookingConfirmed={() => {
+          setFeedback({
+            type: "success",
+            message: "Booking rescheduled and resident notified.",
+          });
+          bookingsFeed.refresh();
+        }}
+      />
     </div>
   );
 }

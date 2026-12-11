@@ -5,10 +5,12 @@
  * and cancellations.
  */
 import mongoose from "mongoose";
+import { emitMailEvent, MAIL_EVENTS } from "../../../config/mailBus.js";
 import {
   buildPaginationMeta,
   parsePaginationQuery,
 } from "../../../utils/pagination.js";
+import User from "../../auth/models/User.js";
 import Amenity, {
   AMENITY_AUDIENCE_VISIBILITIES,
   AMENITY_LISTING_VISIBILITIES,
@@ -18,6 +20,15 @@ import Amenity, {
 import Booking from "../models/Booking.js";
 
 const UTC_DAY_TO_CODE = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function tryEmitBookingMail(eventName, payload) {
+  if (!payload?.to) return;
+  try {
+    emitMailEvent(eventName, payload);
+  } catch (err) {
+    console.error(`[Bookings] Failed to emit "${eventName}":`, err.message);
+  }
+}
 
 function formatHourMinutes(totalMinutes) {
   const hrs = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
@@ -479,6 +490,132 @@ export async function updateAmenityVisibility(req, res, next) {
 }
 
 /**
+ * GET /api/bookings/month-summary?amenityId=...&month=YYYY-MM
+ * Returns the resident flat's monthly quota usage and per-day slot availability
+ * for the requested calendar month so the booking modal can display an interactive
+ * month calendar before a specific date is selected.
+ */
+export async function getAmenityMonthSummary(req, res, next) {
+  try {
+    const { amenityId, month: rawMonth } = req.query;
+    if (!amenityId || !mongoose.Types.ObjectId.isValid(String(amenityId))) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid amenityId query parameter is required.",
+      });
+    }
+
+    const month =
+      rawMonth && /^\d{4}-\d{2}$/.test(String(rawMonth))
+        ? String(rawMonth)
+        : new Date().toISOString().slice(0, 7);
+
+    const amenity = await Amenity.findById(amenityId);
+    if (!amenity) {
+      return res.status(404).json({
+        success: false,
+        message: "Amenity not found.",
+      });
+    }
+
+    if (req.user.role !== "admin") {
+      if (amenity.audienceVisibility !== "all_residents") {
+        return res.status(403).json({
+          success: false,
+          message: "Forbidden: this amenity is restricted to committee visibility.",
+        });
+      }
+      if (amenity.listingVisibility !== "active") {
+        return res.status(400).json({
+          success: false,
+          message: "This amenity is currently archived and unavailable for booking.",
+        });
+      }
+    }
+
+    const [yearStr, monthStr] = month.split("-");
+    const yearNum = Number.parseInt(yearStr, 10);
+    const monthNum = Number.parseInt(monthStr, 10);
+    const daysInMonth = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+    const { monthStart, monthEnd } = getMonthBounds(month);
+
+    const openMins = getAmenityOpenMins(amenity);
+    const closeMins = getAmenityCloseMins(amenity);
+    const isPaused = amenity.operationalStatus === "paused";
+    const slotsPerDay =
+      isPaused || closeMins <= openMins
+        ? 0
+        : Math.floor((closeMins - openMins) / amenity.slotDurationMins);
+
+    const allowedDays =
+      Array.isArray(amenity.availableDays) && amenity.availableDays.length > 0
+        ? amenity.availableDays
+        : AMENITY_WEEKDAYS;
+
+    const [bookedByDate, flatMonthlyCount] = await Promise.all([
+      Booking.aggregate([
+        {
+          $match: {
+            amenityId: amenity._id,
+            status: "confirmed",
+            date: { $gte: monthStart, $lte: monthEnd },
+          },
+        },
+        { $group: { _id: "$date", count: { $sum: 1 } } },
+      ]),
+      req.user.flatId
+        ? Booking.countDocuments({
+            amenityId: amenity._id,
+            flatId: req.user.flatId,
+            status: "confirmed",
+            date: { $gte: monthStart, $lte: monthEnd },
+          })
+        : Promise.resolve(0),
+    ]);
+
+    const bookedCountMap = new Map(
+      bookedByDate.map((entry) => [entry._id, entry.count])
+    );
+
+    const days = [];
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum += 1) {
+      const dateStr = `${month}-${String(dayNum).padStart(2, "0")}`;
+      const weekday = getWeekdayCode(dateStr);
+      const isOpenDay = !isPaused && allowedDays.includes(weekday);
+      const bookedCount = bookedCountMap.get(dateStr) || 0;
+      const availableCount = isOpenDay
+        ? Math.max(0, slotsPerDay - bookedCount)
+        : 0;
+
+      days.push({
+        date: dateStr,
+        day: dayNum,
+        weekday,
+        isOpenDay,
+        isPaused,
+        bookedCount,
+        availableCount,
+      });
+    }
+
+    const monthlyLimit = Number(amenity.maxBookingsPerFlatPerMonth || 4);
+
+    return res.status(200).json({
+      success: true,
+      amenity,
+      month,
+      monthlyLimit,
+      usedThisMonth: flatMonthlyCount,
+      remainingThisMonth: Math.max(0, monthlyLimit - flatMonthlyCount),
+      slotsPerDay,
+      days,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
  * GET /api/bookings/slots?amenityId=...&date=YYYY-MM-DD
  * Generates time slots respecting hour+minute bounds, weekday availability, and pause status.
  */
@@ -636,6 +773,96 @@ export async function listBookings(req, res, next) {
 }
 
 /**
+ * Validates target date, weekday, pause/listing status, and HH:mm slot alignment
+ * shared by createBooking and rescheduleBooking.
+ */
+function validateSlotSelection({ amenity, date, startTime, endTime, requesterRole }) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !/^\d{2}:\d{2}$/.test(String(startTime))) {
+    return {
+      statusCode: 400,
+      error: "Invalid date (YYYY-MM-DD) or startTime (HH:mm) format.",
+    };
+  }
+
+  if (requesterRole !== "admin" && amenity.audienceVisibility !== "all_residents") {
+    return {
+      statusCode: 403,
+      error: "Forbidden: this amenity is restricted to committee visibility.",
+    };
+  }
+
+  if (amenity.listingVisibility !== "active") {
+    return {
+      statusCode: 400,
+      error: "This amenity is archived and cannot accept bookings.",
+    };
+  }
+
+  if (amenity.operationalStatus === "paused") {
+    const reasonSuffix = amenity.pauseReason ? ` (${amenity.pauseReason})` : "";
+    return {
+      statusCode: 400,
+      error: `${amenity.name} is temporarily paused${reasonSuffix} and cannot accept bookings.`,
+    };
+  }
+
+  const weekday = getWeekdayCode(String(date));
+  const allowedDays =
+    Array.isArray(amenity.availableDays) && amenity.availableDays.length > 0
+      ? amenity.availableDays
+      : AMENITY_WEEKDAYS;
+
+  if (!weekday || !allowedDays.includes(weekday)) {
+    return {
+      statusCode: 400,
+      error: `${amenity.name} is not open on ${weekday || "the selected day"}.`,
+    };
+  }
+
+  const parsedStart = parseHhMmToMinutes(startTime);
+  const startMins = parsedStart ? parsedStart.totalMinutes : -1;
+  const openMins = getAmenityOpenMins(amenity);
+  const closeMins = getAmenityCloseMins(amenity);
+  const derivedEndMins = startMins + amenity.slotDurationMins;
+
+  if (
+    startMins < openMins ||
+    derivedEndMins > closeMins ||
+    (startMins - openMins) % amenity.slotDurationMins !== 0
+  ) {
+    return {
+      statusCode: 400,
+      error: "Selected time does not align with amenity operating hours/slot duration.",
+    };
+  }
+
+  return {
+    resolvedEndTime: endTime || formatHourMinutes(derivedEndMins),
+  };
+}
+
+async function resolveBookingMailContext(bookingId, fallbackFlatId) {
+  const populatedBooking = await Booking.findById(bookingId)
+    .populate("amenityId", "name")
+    .populate("flatId", "flatNumber")
+    .populate("bookedBy", "name email");
+
+  const recipient =
+    populatedBooking?.bookedBy?.email
+      ? populatedBooking.bookedBy
+      : await User.findOne({
+          flatId: fallbackFlatId,
+          role: "resident",
+          email: { $exists: true, $ne: "" },
+        }).select("name email");
+
+  return {
+    populatedBooking,
+    recipient,
+  };
+}
+
+/**
  * POST /api/bookings (resident only)
  * Enforces flat ownership, active+unpaused+weekday amenity checks, slot alignment,
  * monthly flat quota, and unique active slot invariant.
@@ -657,13 +884,6 @@ export async function createBooking(req, res, next) {
       });
     }
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !/^\d{2}:\d{2}$/.test(String(startTime))) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid date (YYYY-MM-DD) or startTime (HH:mm) format.",
-      });
-    }
-
     const amenity = await Amenity.findById(amenityId);
     if (!amenity) {
       return res.status(404).json({
@@ -672,59 +892,21 @@ export async function createBooking(req, res, next) {
       });
     }
 
-    if (amenity.audienceVisibility !== "all_residents") {
-      return res.status(403).json({
+    const validation = validateSlotSelection({
+      amenity,
+      date,
+      startTime,
+      endTime,
+      requesterRole: req.user.role,
+    });
+    if (validation.error) {
+      return res.status(validation.statusCode).json({
         success: false,
-        message: "Forbidden: this amenity is restricted to committee visibility.",
+        message: validation.error,
       });
     }
 
-    if (amenity.listingVisibility !== "active") {
-      return res.status(400).json({
-        success: false,
-        message: "This amenity is archived and cannot accept new bookings.",
-      });
-    }
-
-    if (amenity.operationalStatus === "paused") {
-      const reasonSuffix = amenity.pauseReason ? ` (${amenity.pauseReason})` : "";
-      return res.status(400).json({
-        success: false,
-        message: `${amenity.name} is temporarily paused${reasonSuffix} and cannot accept bookings.`,
-      });
-    }
-
-    const weekday = getWeekdayCode(String(date));
-    const allowedDays =
-      Array.isArray(amenity.availableDays) && amenity.availableDays.length > 0
-        ? amenity.availableDays
-        : AMENITY_WEEKDAYS;
-
-    if (!weekday || !allowedDays.includes(weekday)) {
-      return res.status(400).json({
-        success: false,
-        message: `${amenity.name} is not open on ${weekday || "the selected day"}.`,
-      });
-    }
-
-    const parsedStart = parseHhMmToMinutes(startTime);
-    const startMins = parsedStart ? parsedStart.totalMinutes : -1;
-    const openMins = getAmenityOpenMins(amenity);
-    const closeMins = getAmenityCloseMins(amenity);
-    const derivedEndMins = startMins + amenity.slotDurationMins;
-
-    if (
-      startMins < openMins ||
-      derivedEndMins > closeMins ||
-      (startMins - openMins) % amenity.slotDurationMins !== 0
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Selected time does not align with amenity operating hours/slot duration.",
-      });
-    }
-
-    const resolvedEndTime = endTime || formatHourMinutes(derivedEndMins);
+    const resolvedEndTime = validation.resolvedEndTime;
 
     // Enforce monthly quota for this flat + amenity across confirmed bookings.
     const monthlyLimit = Number(amenity.maxBookingsPerFlatPerMonth || 4);
@@ -752,6 +934,22 @@ export async function createBooking(req, res, next) {
       endTime: resolvedEndTime,
       status: "confirmed",
     });
+
+    const resident = await User.findById(req.user.id)
+      .select("name email")
+      .populate("flatId", "flatNumber");
+
+    if (resident?.email) {
+      tryEmitBookingMail(MAIL_EVENTS.BOOKING_CONFIRMED, {
+        to: resident.email,
+        name: resident.name,
+        amenityName: amenity.name,
+        flatNumber: resident.flatId?.flatNumber || "",
+        date: booking.date,
+        startTime: booking.startTime,
+        endTime: booking.endTime,
+      });
+    }
 
     return res.status(201).json({ success: true, booking });
   } catch (err) {
@@ -800,8 +998,176 @@ export async function cancelBooking(req, res, next) {
     booking.status = "cancelled";
     await booking.save();
 
+    if (req.user.role === "admin") {
+      const [{ populatedBooking, recipient }, adminActor] = await Promise.all([
+        resolveBookingMailContext(booking._id, booking.flatId),
+        User.findById(req.user.id).select("name role"),
+      ]);
+
+      if (recipient?.email) {
+        tryEmitBookingMail(MAIL_EVENTS.BOOKING_CANCELLED_BY_ADMIN, {
+          to: recipient.email,
+          name: recipient.name,
+          amenityName: populatedBooking?.amenityId?.name || "Amenity",
+          flatNumber: populatedBooking?.flatId?.flatNumber || "",
+          date: booking.date,
+          startTime: booking.startTime,
+          endTime: booking.endTime,
+          issuedBy: adminActor
+            ? { name: adminActor.name, role: adminActor.role }
+            : { name: "Nivas Admin", role: "admin" },
+        });
+      }
+    }
+
     return res.status(200).json({ success: true, booking });
   } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PATCH /api/bookings/:id/reschedule
+ * Residents can reschedule their own flat's confirmed booking; admins can reschedule any.
+ * Preserves same-month quota, checks target-month quota when crossing months, enforces
+ * slot availability via partial unique index (11000 -> 409), and sends reschedule mail.
+ */
+export async function rescheduleBooking(req, res, next) {
+  try {
+    const { date, startTime, endTime } = req.body;
+    if (!date || !startTime) {
+      return res.status(400).json({
+        success: false,
+        message: "New date and startTime are required to reschedule.",
+      });
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (String(date) < todayIso) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot reschedule a booking to a past date.",
+      });
+    }
+
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    if (
+      req.user.role === "resident" &&
+      String(booking.flatId) !== String(req.user.flatId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: you can only reschedule bookings for your own flat.",
+      });
+    }
+
+    if (booking.status !== "confirmed") {
+      return res.status(400).json({
+        success: false,
+        message: "Only confirmed bookings can be rescheduled.",
+      });
+    }
+
+    if (
+      String(booking.date) === String(date) &&
+      String(booking.startTime) === String(startTime)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Select a different date or time slot to reschedule.",
+      });
+    }
+
+    const amenity = await Amenity.findById(booking.amenityId);
+    if (!amenity) {
+      return res.status(404).json({
+        success: false,
+        message: "Amenity not found.",
+      });
+    }
+
+    const validation = validateSlotSelection({
+      amenity,
+      date,
+      startTime,
+      endTime,
+      requesterRole: req.user.role,
+    });
+    if (validation.error) {
+      return res.status(validation.statusCode).json({
+        success: false,
+        message: validation.error,
+      });
+    }
+
+    // Moving across months must respect the target month's booking cap.
+    const oldMonth = String(booking.date).slice(0, 7);
+    const newMonth = String(date).slice(0, 7);
+    if (newMonth !== oldMonth) {
+      const monthlyLimit = Number(amenity.maxBookingsPerFlatPerMonth || 4);
+      const { monthStart, monthEnd } = getMonthBounds(String(date));
+      const targetMonthCount = await Booking.countDocuments({
+        amenityId: amenity._id,
+        flatId: booking.flatId,
+        status: "confirmed",
+        _id: { $ne: booking._id },
+        date: { $gte: monthStart, $lte: monthEnd },
+      });
+      if (targetMonthCount >= monthlyLimit) {
+        return res.status(400).json({
+          success: false,
+          message: `Monthly booking limit (${monthlyLimit}) reached for ${amenity.name} in ${newMonth}.`,
+        });
+      }
+    }
+
+    const oldDate = booking.date;
+    const oldStartTime = booking.startTime;
+    const oldEndTime = booking.endTime;
+
+    booking.date = String(date);
+    booking.startTime = String(startTime);
+    booking.endTime = validation.resolvedEndTime;
+    await booking.save();
+
+    const [{ populatedBooking, recipient }, actor] = await Promise.all([
+      resolveBookingMailContext(booking._id, booking.flatId),
+      req.user.role === "admin"
+        ? User.findById(req.user.id).select("name role")
+        : Promise.resolve(null),
+    ]);
+
+    if (recipient?.email) {
+      tryEmitBookingMail(MAIL_EVENTS.BOOKING_RESCHEDULED, {
+        to: recipient.email,
+        name: recipient.name,
+        amenityName: populatedBooking?.amenityId?.name || amenity.name,
+        flatNumber: populatedBooking?.flatId?.flatNumber || "",
+        oldDate,
+        oldStartTime,
+        oldEndTime,
+        newDate: booking.date,
+        newStartTime: booking.startTime,
+        newEndTime: booking.endTime,
+        issuedBy: actor ? { name: actor.name, role: actor.role } : null,
+      });
+    }
+
+    return res.status(200).json({ success: true, booking });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "This target amenity slot is already booked.",
+      });
+    }
     return next(err);
   }
 }
