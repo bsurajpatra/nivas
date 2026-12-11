@@ -76,6 +76,10 @@ const noticeSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    publishedAt: {
+      type: Date,
+      default: null,
+    },
     // Guards against duplicate email broadcasts when editing/pinning already-published notices.
     publishedNotificationSent: {
       type: Boolean,

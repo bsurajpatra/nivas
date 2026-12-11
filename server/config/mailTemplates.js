@@ -604,9 +604,60 @@ export function bookingRescheduledTemplate({
   });
 }
 
+/**
+ * Portal account activation invite sent when an admin creates a resident or staff account.
+ */
+export function userInvitedTemplate({
+  name,
+  role,
+  flatLabel,
+  inviteUrl,
+  expiryHours,
+  issuedBy,
+}) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const safeUrl = escapeHtml(inviteUrl);
+  const roleLabel = String(role || "member");
+  const assignmentText = flatLabel
+    ? `${roleLabel} (${flatLabel})`
+    : roleLabel;
+
+  return {
+    subject: "Activate your Nivas portal account",
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      `An account has been created for you on Nivas as ${assignmentText}.`,
+      `Open this link within ${expiryHours} hour(s) to set your password and sign in:`,
+      inviteUrl,
+      issuedBy ? `Invited by: ${formatActorLabel(issuedBy)}` : "",
+      "",
+      "— Nivas",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: simpleEmailHtml(
+      "Activate Your Nivas Account",
+      `
+        <p>Hi ${safeName},</p>
+        <p>Your Nivas portal account has been created for <strong>${escapeHtml(assignmentText)}</strong>.</p>
+        <p>Set your password within <strong>${escapeHtml(expiryHours)} hour(s)</strong> to activate your access:</p>
+        <p><a href="${safeUrl}">Set Password &amp; Sign In</a></p>
+        <p style="font-size: 13px; color: #555555;">Link: ${safeUrl}</p>
+        ${
+          issuedBy
+            ? `<p style="font-size: 13px; color: #555555;">Invited by: ${escapeHtml(formatActorLabel(issuedBy))}</p>`
+            : ""
+        }
+      `
+    ),
+  };
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
+  userInvited: userInvitedTemplate,
   visitorPassCreated: visitorPassCreatedTemplate,
   visitorCheckedIn: visitorCheckedInTemplate,
   visitorCheckedOut: visitorCheckedOutTemplate,

@@ -10,6 +10,7 @@ import { mailTemplates } from "./mailTemplates.js";
 
 export const MAIL_EVENTS = Object.freeze({
   FORGOT_PASSWORD: "mail:forgotPassword",
+  USER_INVITED: "mail:userInvited",
   VISITOR_PASS_CREATED: "mail:visitorPassCreated",
   VISITOR_CHECKED_IN: "mail:visitorCheckedIn",
   VISITOR_CHECKED_OUT: "mail:visitorCheckedOut",
@@ -53,6 +54,29 @@ const MAIL_BUILDERS = Object.freeze({
       name,
       resetUrl,
       expiryMins: env.resetTokenExpiryMins,
+    });
+  },
+  [MAIL_EVENTS.USER_INVITED]: ({
+    name,
+    role,
+    flatLabel,
+    rawToken,
+    expiryHours = 72,
+    issuedBy,
+  }) => {
+    if (!rawToken) {
+      throw new Error("rawToken is required for userInvited mail event.");
+    }
+    const inviteUrl = `${env.clientUrl}/reset-password?token=${encodeURIComponent(
+      rawToken
+    )}&invite=1`;
+    return mailTemplates.userInvited({
+      name,
+      role,
+      flatLabel,
+      inviteUrl,
+      expiryHours,
+      issuedBy,
     });
   },
   [MAIL_EVENTS.VISITOR_PASS_CREATED]: ({

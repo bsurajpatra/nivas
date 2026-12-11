@@ -156,6 +156,13 @@ export async function login(req, res, next) {
         message: "Invalid email or password.",
       });
     }
+    if (user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_DEACTIVATED",
+        message: "Your account has been deactivated. Contact the society admin.",
+      });
+    }
 
     const passwordMatches = await bcrypt.compare(String(password), user.passwordHash);
     if (!passwordMatches) {
@@ -202,7 +209,10 @@ export async function forgotPassword(req, res, next) {
     }
 
     const normalizedEmail = rawEmail.trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await User.findOne({
+      email: normalizedEmail,
+      isActive: { $ne: false },
+    });
 
     if (user) {
       const rawToken = crypto.randomBytes(32).toString("hex");
@@ -264,8 +274,16 @@ export async function resetPassword(req, res, next) {
         message: "Reset token is invalid or has expired.",
       });
     }
+    if (user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_DEACTIVATED",
+        message: "Your account has been deactivated. Contact the society admin.",
+      });
+    }
 
     user.passwordHash = await bcrypt.hash(String(newPassword), BCRYPT_SALT_ROUNDS);
+    user.invitePending = false;
     user.resetPasswordTokenHash = null;
     user.resetPasswordExpiresAt = null;
     await user.save();
@@ -481,32 +499,16 @@ export async function changePassword(req, res, next) {
  */
 export async function listTechnicians(_req, res, next) {
   try {
-    const technicians = await User.find({ role: "technician" })
+    const technicians = await User.find({
+      role: "technician",
+      isActive: { $ne: false },
+    })
       .select("_id name email role")
       .sort({ name: 1 });
 
     return res.status(200).json({
       success: true,
       technicians,
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-/**
- * GET /api/auth/flats
- * Lists all flats for admin society/unit maintenance ticket creation.
- */
-export async function listFlats(_req, res, next) {
-  try {
-    const flats = await Flat.find()
-      .select("_id block flatNumber ownerName")
-      .sort({ block: 1, flatNumber: 1 });
-
-    return res.status(200).json({
-      success: true,
-      flats,
     });
   } catch (err) {
     return next(err);

@@ -16,8 +16,9 @@ import {
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
 export default function ResetPassword() {
-  useDocumentTitle("Reset Password");
   const [searchParams] = useSearchParams();
+  const isInvite = searchParams.get("invite") === "1";
+  useDocumentTitle(isInvite ? "Activate Account" : "Reset Password");
   const token = (searchParams.get("token") || "").trim();
 
   const [newPassword, setNewPassword] = useState("");
@@ -96,10 +97,12 @@ export default function ResetPassword() {
             className="mb-3 h-16 w-16 rounded-full object-cover ring-4 ring-[#F1ECE4]"
           />
           <h1 className="text-2xl font-bold tracking-tight text-[#18222B]">
-            Set New Password
+            {isInvite ? "Activate Your Account" : "Set New Password"}
           </h1>
           <p className="mt-1 text-sm text-[#5A6872]">
-            Choose a new password for your Nivas account
+            {isInvite
+              ? "Choose a password to activate your Nivas portal account"
+              : "Choose a new password for your Nivas account"}
           </p>
         </div>
 

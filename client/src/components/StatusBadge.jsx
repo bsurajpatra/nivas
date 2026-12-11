@@ -9,16 +9,20 @@ const STATUS_STYLE_MAP = {
   confirmed: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   resolved: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   published: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
+  "owner occupied": { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   "checked out": { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
 
   // Active / warning / draft states
   "in progress": { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   assigned: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   pending: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
+  "invite pending": { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   unpaid: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   draft: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   paused: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
+  vacant: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   "checked in": { bg: "#E0F2FE", fg: "#0369A1" },
+  "tenant occupied": { bg: "#E0F2FE", fg: "#0369A1" },
   active: { bg: "#E0F2FE", fg: "#0369A1" },
   expected: { bg: "#E0F2FE", fg: "#0369A1" },
 
@@ -29,6 +33,8 @@ const STATUS_STYLE_MAP = {
   expired: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
   hidden: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
   archived: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
+  inactive: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
+  deactivated: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
 };
 
 export default function StatusBadge({ status }) {

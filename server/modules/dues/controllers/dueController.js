@@ -69,8 +69,8 @@ export async function generateMonthlyDues(req, res, next) {
 
     const flatFilter =
       Array.isArray(flatIds) && flatIds.length > 0
-        ? { _id: { $in: flatIds } }
-        : {};
+        ? { _id: { $in: flatIds }, isActive: { $ne: false } }
+        : { isActive: { $ne: false } };
     const flats = await Flat.find(flatFilter).select("_id");
 
     if (flats.length === 0) {

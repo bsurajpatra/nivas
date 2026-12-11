@@ -4,6 +4,12 @@
  */
 import mongoose from "mongoose";
 
+export const FLAT_OCCUPANCY_STATUSES = Object.freeze([
+  "Vacant",
+  "Owner Occupied",
+  "Tenant Occupied",
+]);
+
 const flatSchema = new mongoose.Schema(
   {
     block: {
@@ -18,13 +24,17 @@ const flatSchema = new mongoose.Schema(
     },
     ownerName: {
       type: String,
-      required: [true, "Owner name is required"],
       trim: true,
+      default: "",
     },
-    sqFt: {
-      type: Number,
-      required: [true, "Square footage is required"],
-      min: [100, "Square footage must be at least 100"],
+    occupancyStatus: {
+      type: String,
+      enum: FLAT_OCCUPANCY_STATUSES,
+      default: "Vacant",
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
     },
   },
   { timestamps: true }

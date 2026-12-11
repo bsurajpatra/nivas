@@ -39,6 +39,7 @@ async function queueNoticePublishedEmails(notice, actorUserId) {
     const [recipients, actor] = await Promise.all([
       User.find({
         role: { $in: targetRoles },
+        isActive: { $ne: false },
         email: { $exists: true, $ne: "" },
       }).select("name email"),
       actorUserId ? User.findById(actorUserId).select("name role") : null,
@@ -100,11 +101,19 @@ function getAllowedAudiencesForRole(role) {
   return ["all_society"];
 }
 
+function getStartOfDay(dateValue) {
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return null;
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
 /**
  * GET /api/notices
  * Accessible to all authenticated roles (resident, admin, technician, guard).
  * - Admins see all notices (optionally filtered by audienceVisibility / listingVisibility).
- * - Non-admins see published notices matching their role's allowed audience scopes.
+ * - Non-admins see published notices matching their role's allowed audience scopes
+ *   from the start of the day their account was created.
  * Supports server-side pagination (?page, ?limit) and ?search, always sorted pinned first, then newest first.
  */
 export async function listNotices(req, res, next) {
@@ -124,6 +133,9 @@ export async function listNotices(req, res, next) {
       if (listingVisibility) baseFilter.listingVisibility = listingVisibility;
     } else {
       const allowedAudiences = getAllowedAudiencesForRole(req.user.role);
+      const accountDayStart = req.user.createdAt
+        ? getStartOfDay(req.user.createdAt)
+        : null;
 
       baseFilter.$and = [
         {
@@ -139,6 +151,19 @@ export async function listNotices(req, res, next) {
           ],
         },
       ];
+
+      if (accountDayStart) {
+        baseFilter.$and.push({
+          $or: [
+            { publishedAt: { $gte: accountDayStart } },
+            { publishedAt: null, createdAt: { $gte: accountDayStart } },
+            {
+              publishedAt: { $exists: false },
+              createdAt: { $gte: accountDayStart },
+            },
+          ],
+        });
+      }
     }
 
     const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
@@ -275,6 +300,7 @@ export async function createNotice(req, res, next) {
       attachmentUrl: req.file ? `/uploads/${req.file.filename}` : "",
       attachmentName: req.file ? req.file.originalname || req.file.filename : "",
       attachmentMimeType: req.file ? req.file.mimetype || "" : "",
+      publishedAt: shouldBroadcast ? new Date() : null,
       publishedNotificationSent: shouldBroadcast,
     });
 
@@ -342,6 +368,13 @@ export async function updateNotice(req, res, next) {
     }
     if (listingVisibility !== undefined) {
       notice.listingVisibility = listingVisibility;
+    }
+
+    if (
+      notice.listingVisibility === "published" &&
+      !notice.publishedAt
+    ) {
+      notice.publishedAt = new Date();
     }
 
     const shouldBroadcastOnPublish =

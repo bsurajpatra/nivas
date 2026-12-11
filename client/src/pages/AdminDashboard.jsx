@@ -19,11 +19,14 @@ import {
   Settings2,
   ShieldCheck,
   Trash2,
+  Users,
   Wrench,
 } from "lucide-react";
 import AmenityModal, { formatTimeDisplay } from "../components/AmenityModal";
 import DottedLoader from "../components/DottedLoader";
 import FeedbackBanner from "../components/FeedbackBanner";
+import FlatsManager from "../components/FlatsManager";
+import MembersManager from "../components/MembersManager";
 import Navbar from "../components/Navbar";
 import { isPdfAttachment } from "../components/NoticeAttachment";
 import NoticeModal from "../components/NoticeModal";
@@ -170,6 +173,16 @@ export default function AdminDashboard() {
       id: "visitors",
       label: "Visitor Passes",
       icon: ShieldCheck,
+    },
+    {
+      id: "flats",
+      label: "Flats",
+      icon: Home,
+    },
+    {
+      id: "members",
+      label: "Members",
+      icon: Users,
     },
     {
       id: "notices",
@@ -993,6 +1006,22 @@ export default function AdminDashboard() {
             <VisitorPassManager
               mode="admin"
               flats={flats}
+              onFeedback={setFeedback}
+              onClearFeedback={clearFeedback}
+            />
+          )}
+
+          {activeSection === "flats" && (
+            <FlatsManager
+              onDataMutated={loadAdminData}
+              onFeedback={setFeedback}
+              onClearFeedback={clearFeedback}
+            />
+          )}
+
+          {activeSection === "members" && (
+            <MembersManager
+              onDataMutated={loadAdminData}
               onFeedback={setFeedback}
               onClearFeedback={clearFeedback}
             />

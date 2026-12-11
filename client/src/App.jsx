@@ -4,6 +4,7 @@
  */
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import DeactivatedAccountModal from "./components/DeactivatedAccountModal";
 import Login from "./pages/Login";
 import ResetPassword from "./pages/ResetPassword";
 import ResidentDashboard from "./pages/ResidentDashboard";
@@ -42,10 +43,21 @@ function HomeRedirect() {
   return <Navigate to={ROLE_HOME_ROUTE[user?.role] || "/login"} replace />;
 }
 
+function GlobalDeactivatedNotice() {
+  const { deactivatedMessage, clearDeactivatedNotice } = useAuth();
+  return (
+    <DeactivatedAccountModal
+      message={deactivatedMessage}
+      onAcknowledge={clearDeactivatedNotice}
+    />
+  );
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <GlobalDeactivatedNotice />
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/reset-password" element={<ResetPassword />} />

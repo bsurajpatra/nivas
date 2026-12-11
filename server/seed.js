@@ -22,12 +22,12 @@ const DEMO_PASSWORD = "Password123!";
 const BCRYPT_SALT_ROUNDS = 10;
 
 const FLATS_SEED = [
-  { block: "A", flatNumber: "A-101", ownerName: "Aarav Mehta", sqFt: 1250 },
-  { block: "A", flatNumber: "A-102", ownerName: "Priya Nair", sqFt: 1180 },
-  { block: "A", flatNumber: "A-201", ownerName: "Rohan Kulkarni", sqFt: 1320 },
-  { block: "B", flatNumber: "B-101", ownerName: "Sneha Iyer", sqFt: 1450 },
-  { block: "B", flatNumber: "B-202", ownerName: "Vikram Joshi", sqFt: 1450 },
-  { block: "B", flatNumber: "B-302", ownerName: "Ananya Deshmukh", sqFt: 1600 },
+  { block: "A", flatNumber: "A-101", ownerName: "Aarav Mehta", occupancyStatus: "Owner Occupied" },
+  { block: "A", flatNumber: "A-102", ownerName: "Priya Nair", occupancyStatus: "Owner Occupied" },
+  { block: "A", flatNumber: "A-201", ownerName: "Rohan Kulkarni", occupancyStatus: "Owner Occupied" },
+  { block: "B", flatNumber: "B-101", ownerName: "Sneha Iyer", occupancyStatus: "Owner Occupied" },
+  { block: "B", flatNumber: "B-202", ownerName: "Vikram Joshi", occupancyStatus: "Owner Occupied" },
+  { block: "B", flatNumber: "B-302", ownerName: "Ananya Deshmukh", occupancyStatus: "Owner Occupied" },
 ];
 
 const AMENITIES_SEED = [

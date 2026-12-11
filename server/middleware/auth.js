@@ -4,12 +4,14 @@
  */
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.js";
+import User from "../modules/auth/models/User.js";
 
 /**
- * Extracts and verifies the Authorization Bearer token, attaching
- * `{ id, role, flatId }` onto `req.user`, or returning 401 on failure.
+ * Extracts and verifies the Authorization Bearer token, validates that the user
+ * account is still active in MongoDB, and attaches live `{ id, role, flatId }`
+ * onto `req.user`, returning 401/403 on failure.
  */
-export function authenticate(req, res, next) {
+export async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
     return res.status(401).json({
@@ -28,10 +30,28 @@ export function authenticate(req, res, next) {
 
   try {
     const payload = jwt.verify(token, env.jwtSecret);
+    const liveUser = await User.findById(payload.id).select(
+      "role flatId isActive createdAt"
+    );
+    if (!liveUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Account no longer exists. Please sign in again.",
+      });
+    }
+    if (liveUser.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_DEACTIVATED",
+        message: "Your account has been deactivated. Contact the society admin.",
+      });
+    }
+
     req.user = {
-      id: payload.id,
-      role: payload.role,
-      flatId: payload.flatId || null,
+      id: liveUser._id.toString(),
+      role: liveUser.role,
+      flatId: liveUser.flatId ? liveUser.flatId.toString() : null,
+      createdAt: liveUser.createdAt || null,
     };
     return next();
   } catch (err) {

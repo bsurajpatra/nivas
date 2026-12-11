@@ -12,6 +12,27 @@ export const USER_ROLES = Object.freeze([
   "guard",
 ]);
 
+export const RESIDENCY_TYPES = Object.freeze([
+  "Owner",
+  "Tenant",
+  "Family",
+]);
+
+export const STAFF_DEPARTMENTS = Object.freeze([
+  "General Maintenance",
+  "Plumbing",
+  "Electrical",
+  "Carpentry",
+  "Housekeeping",
+  "Main Gate",
+  "Patrol & CCTV",
+  "Visitor Desk",
+  "Society Administration",
+  "Finance & Dues",
+  "Facility Management",
+  "Operations",
+]);
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -49,6 +70,24 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Flat",
       default: null,
+    },
+    residencyType: {
+      type: String,
+      enum: [...RESIDENCY_TYPES, ""],
+      default: "",
+    },
+    department: {
+      type: String,
+      enum: [...STAFF_DEPARTMENTS, ""],
+      default: "",
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    invitePending: {
+      type: Boolean,
+      default: false,
     },
     // Store only the SHA-256 digest of the reset token so DB leaks cannot hijack resets.
     resetPasswordTokenHash: {
