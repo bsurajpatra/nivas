@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Building2,
+  CheckCircle2,
   Eye,
   LayoutDashboard,
   Paperclip,
@@ -27,7 +28,13 @@ import ProfilePanel from "../components/ProfilePanel";
 import SearchBar, { matchesSearchQuery } from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
+import TicketFilters, {
+  INITIAL_TICKET_FILTERS,
+  buildTicketFilterParams,
+  hasActiveTicketFilters,
+} from "../components/TicketFilters";
 import TicketModal from "../components/TicketModal";
+import TicketTable from "../components/TicketTable";
 import apiClient from "../api/client";
 import { env } from "../config/env";
 import {
@@ -36,7 +43,6 @@ import {
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useServerFeed } from "../hooks/useServerFeed";
-import { sortTicketsByRecent } from "../utils/sortByRecent";
 
 const AMENITY_AUDIENCE_OPTIONS = [
   { value: "all_residents", label: "All Residents" },
@@ -66,8 +72,8 @@ export default function AdminDashboard() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
-  const [tickets, setTickets] = useState([]);
   const [technicians, setTechnicians] = useState([]);
+  const [flats, setFlats] = useState([]);
   const [amenities, setAmenities] = useState([]);
   const [dues, setDues] = useState([]);
   const [dueSummary, setDueSummary] = useState({
@@ -76,6 +82,9 @@ export default function AdminDashboard() {
     totalOverdue: 0,
   });
   const [selectedTicket, setSelectedTicket] = useState(null);
+  const [isTicketCreateOpen, setIsTicketCreateOpen] = useState(false);
+  const [ticketSearch, setTicketSearch] = useState("");
+  const [ticketFilters, setTicketFilters] = useState(INITIAL_TICKET_FILTERS);
   const [noticeSearch, setNoticeSearch] = useState("");
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
@@ -93,6 +102,16 @@ export default function AdminDashboard() {
   );
   const [dueAmount, setDueAmount] = useState("3500");
 
+  const adminTicketsFeed = useServerFeed({
+    endpoint: "/tickets",
+    itemsKey: "tickets",
+    search: ticketSearch,
+    extraParams: buildTicketFilterParams(ticketFilters),
+    pageSize: 5,
+    errorMessage: "Unable to load tickets.",
+    onError: (message) => setFeedback({ type: "error", message }),
+  });
+
   const adminNoticesFeed = useServerFeed({
     endpoint: "/notices",
     itemsKey: "notices",
@@ -102,7 +121,7 @@ export default function AdminDashboard() {
     onError: (message) => setFeedback({ type: "error", message }),
   });
 
-  const openTicketCount = tickets.filter((t) => t.status === "Open").length;
+  const openTicketCount = adminTicketsFeed.counts?.openCount || 0;
   const unpaidDuesCount = dues.filter(
     (d) => String(d.status).toLowerCase() !== "paid"
   ).length;
@@ -142,19 +161,18 @@ export default function AdminDashboard() {
   useDocumentTitle(`${activeLabel} — Admin`, openTicketCount);
 
   const loadAdminData = useCallback(async () => {
-    const [ticketsRes, techRes, amenitiesRes, duesRes] =
-      await Promise.allSettled([
-        apiClient.get("/tickets"),
-        apiClient.get("/auth/technicians"),
-        apiClient.get("/bookings/amenities"),
-        apiClient.get("/dues"),
-      ]);
+    const [techRes, flatsRes, amenitiesRes, duesRes] = await Promise.allSettled([
+      apiClient.get("/auth/technicians"),
+      apiClient.get("/auth/flats"),
+      apiClient.get("/bookings/amenities"),
+      apiClient.get("/dues"),
+    ]);
 
-    if (ticketsRes.status === "fulfilled") {
-      setTickets(ticketsRes.value.data?.tickets || []);
-    }
     if (techRes.status === "fulfilled") {
       setTechnicians(techRes.value.data?.technicians || []);
+    }
+    if (flatsRes.status === "fulfilled") {
+      setFlats(flatsRes.value.data?.flats || []);
     }
     if (amenitiesRes.status === "fulfilled") {
       setAmenities(amenitiesRes.value.data?.amenities || []);
@@ -166,12 +184,9 @@ export default function AdminDashboard() {
       }
     }
 
-    const firstRejected = [
-      ticketsRes,
-      techRes,
-      amenitiesRes,
-      duesRes,
-    ].find((res) => res.status === "rejected");
+    const firstRejected = [techRes, flatsRes, amenitiesRes, duesRes].find(
+      (res) => res.status === "rejected"
+    );
 
     if (firstRejected) {
       setFeedback({
@@ -193,11 +208,41 @@ export default function AdminDashboard() {
     try {
       await apiClient.patch(`/tickets/${ticketId}/assign`, { technicianId });
       setFeedback({ type: "success", message: "Technician assigned to ticket." });
-      loadAdminData();
+      adminTicketsFeed.refresh();
     } catch (err) {
       setFeedback({
         type: "error",
         message: err.response?.data?.message || "Failed to assign technician.",
+      });
+    }
+  };
+
+  const handleAdminCreateTicket = async (formData) => {
+    clearFeedback();
+    await apiClient.post("/tickets", formData);
+    setFeedback({
+      type: "success",
+      message: "Maintenance ticket created.",
+    });
+    adminTicketsFeed.refresh();
+  };
+
+  const handleVerifySocietyTicket = async (ticketId) => {
+    try {
+      await apiClient.patch(`/tickets/${ticketId}/status`, {
+        status: "Verified",
+        note: "Fix verified by admin",
+      });
+      setSelectedTicket(null);
+      setFeedback({
+        type: "success",
+        message: "Fix verified and ticket closed.",
+      });
+      adminTicketsFeed.refresh();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err.response?.data?.message || "Unable to verify fix.",
       });
     }
   };
@@ -323,62 +368,80 @@ export default function AdminDashboard() {
 
           {(activeSection === "overview" || activeSection === "tickets") && (
             <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <h2 className="mb-4 text-base font-bold text-[#18222B]">
-                Maintenance Ticket Assignment
-              </h2>
-              {tickets.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">No tickets available.</p>
-              ) : (
-                <div className="space-y-3">
-                  {sortTicketsByRecent(tickets).map((ticket) => (
-                    <div
-                      key={ticket._id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-[#18222B]">
-                            {ticket.title}
-                          </span>
-                          <StatusBadge status={ticket.status} />
-                        </div>
-                        <p className="mt-1 text-xs text-[#5A6872]">
-                          {ticket.category} • Flat{" "}
-                          {ticket.flatId?.flatNumber || "—"}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTicket(ticket)}
-                          className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E3A4C]"
-                        >
-                          Inspect
-                        </button>
-                        {["Open", "Assigned"].includes(ticket.status) && (
-                          <select
-                            value={ticket.assignedTo?._id || ""}
-                            onChange={(e) =>
-                              handleAssignTechnician(ticket._id, e.target.value)
-                            }
-                            className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-medium"
-                          >
-                            <option value="" disabled>
-                              Assign technician...
-                            </option>
-                            {technicians.map((tech) => (
-                              <option key={tech._id} value={tech._id}>
-                                {tech.name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="text-base font-bold text-[#18222B]">
+                  Maintenance Ticket Assignment
+                </h2>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <SearchBar
+                    value={ticketSearch}
+                    onChange={setTicketSearch}
+                    placeholder="Search ID, title, flat, status..."
+                    ariaLabel="Search ticket triage"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIsTicketCreateOpen(true)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                    style={{ backgroundColor: "var(--brand-primary)" }}
+                  >
+                    <Plus className="h-4 w-4" />
+                    New Ticket
+                  </button>
                 </div>
-              )}
+              </div>
+
+              <TicketFilters
+                filters={ticketFilters}
+                onChange={setTicketFilters}
+              />
+
+              <TicketTable
+                tickets={adminTicketsFeed.items}
+                showFlat
+                isInitialLoading={adminTicketsFeed.isInitialLoading}
+                isLoadingMore={adminTicketsFeed.isLoadingMore}
+                hasMore={adminTicketsFeed.hasMore}
+                sentinelRef={adminTicketsFeed.sentinelRef}
+                emptyMessage={
+                  adminTicketsFeed.hasActiveSearch ||
+                  hasActiveTicketFilters(ticketFilters)
+                    ? "No tickets match your filters or search."
+                    : "No tickets available."
+                }
+                onInspectTimeline={setSelectedTicket}
+                renderActions={(ticket) =>
+                  ["Open", "Assigned"].includes(ticket.status) ? (
+                    <select
+                      value={ticket.assignedTo?._id || ""}
+                      onChange={(e) =>
+                        handleAssignTechnician(ticket._id, e.target.value)
+                      }
+                      aria-label={`Assign technician for ${ticket.title}`}
+                      className="rounded-lg border border-[#E2DBD0] bg-white px-3 py-1.5 text-xs font-medium"
+                    >
+                      <option value="" disabled>
+                        Assign technician...
+                      </option>
+                      {technicians.map((tech) => (
+                        <option key={tech._id} value={tech._id}>
+                          {tech.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : !ticket.flatId && ticket.status === "Resolved" ? (
+                    <button
+                      type="button"
+                      onClick={() => handleVerifySocietyTicket(ticket._id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
+                      style={{ backgroundColor: "var(--brand-secondary)" }}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Verify Fix
+                    </button>
+                  ) : null
+                }
+              />
             </section>
           )}
 
@@ -856,6 +919,21 @@ export default function AdminDashboard() {
         mode="inspect"
         ticket={selectedTicket}
         onClose={() => setSelectedTicket(null)}
+        onVerifyFix={
+          selectedTicket && !selectedTicket.flatId
+            ? handleVerifySocietyTicket
+            : undefined
+        }
+      />
+
+      <TicketModal
+        isOpen={isTicketCreateOpen}
+        mode="create"
+        isAdmin
+        flats={flats}
+        technicians={technicians}
+        onClose={() => setIsTicketCreateOpen(false)}
+        onSubmitCreate={handleAdminCreateTicket}
       />
 
       <NoticeModal

@@ -41,17 +41,35 @@ export default function TicketModal({
   isOpen,
   mode = "create",
   ticket = null,
+  isAdmin = false,
+  flats = [],
+  technicians = [],
   onClose,
   onSubmitCreate,
   onVerifyFix,
 }) {
+  const defaultCategory = isAdmin ? "Common Area" : CATEGORIES[0];
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState(defaultCategory);
   const [description, setDescription] = useState("");
+  const [flatId, setFlatId] = useState("");
+  const [technicianId, setTechnicianId] = useState("");
   const [issueImage, setIssueImage] = useState(null);
   const [errorFeedback, setErrorFeedback, clearErrorFeedback] =
     useAutoDismissMessage(5000);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && mode === "create") {
+      setTitle("");
+      setCategory(isAdmin ? "Common Area" : CATEGORIES[0]);
+      setDescription("");
+      setFlatId("");
+      setTechnicianId("");
+      setIssueImage(null);
+      clearErrorFeedback();
+    }
+  }, [isOpen, mode, isAdmin, clearErrorFeedback]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -107,6 +125,14 @@ export default function TicketModal({
     formData.append("title", title.trim());
     formData.append("category", category);
     formData.append("description", description.trim());
+    if (isAdmin) {
+      if (flatId) {
+        formData.append("flatId", flatId);
+      }
+      if (technicianId) {
+        formData.append("technicianId", technicianId);
+      }
+    }
     if (issueImage) {
       formData.append("issueImage", issueImage);
     }
@@ -116,6 +142,8 @@ export default function TicketModal({
       await onSubmitCreate(formData);
       setTitle("");
       setDescription("");
+      setFlatId("");
+      setTechnicianId("");
       setIssueImage(null);
       onClose();
     } catch (err) {
@@ -239,6 +267,48 @@ export default function TicketModal({
               </select>
             </div>
 
+            {isAdmin && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                    Location / Flat
+                  </label>
+                  <select
+                    value={flatId}
+                    onChange={(e) => setFlatId(e.target.value)}
+                    aria-label="Location or Flat"
+                    className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43]"
+                  >
+                    <option value="">Society / Common Area</option>
+                    {flats.map((flat) => (
+                      <option key={flat._id} value={flat._id}>
+                        Block {flat.block} • Flat {flat.flatNumber}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                    Assign Technician (optional)
+                  </label>
+                  <select
+                    value={technicianId}
+                    onChange={(e) => setTechnicianId(e.target.value)}
+                    aria-label="Assign Technician"
+                    className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43]"
+                  >
+                    <option value="">Leave Unassigned (Open)</option>
+                    {technicians.map((tech) => (
+                      <option key={tech._id} value={tech._id}>
+                        {tech.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
                 Description
@@ -247,7 +317,11 @@ export default function TicketModal({
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe the issue and flat access details..."
+                placeholder={
+                  isAdmin
+                    ? "Describe the society or maintenance issue..."
+                    : "Describe the issue and flat access details..."
+                }
                 className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#D96B43]"
                 required
               />

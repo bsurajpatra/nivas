@@ -50,10 +50,11 @@ const timelineEntrySchema = new mongoose.Schema(
 
 const ticketSchema = new mongoose.Schema(
   {
+    // Null for society-wide / common-area maintenance tickets raised by Admin.
     flatId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Flat",
-      required: [true, "Flat reference is required"],
+      default: null,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

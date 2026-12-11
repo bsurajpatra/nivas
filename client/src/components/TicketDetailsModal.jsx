@@ -50,7 +50,7 @@ export default function TicketDetailsModal({ ticket, onClose }) {
                 : ""}
               {ticket.flatId?.flatNumber
                 ? `Flat ${ticket.flatId.flatNumber} • `
-                : ""}
+                : "Society / Common Area • "}
               {ticket.category}
             </p>
           </div>

@@ -9,6 +9,7 @@ import {
   changePassword,
   forgotPassword,
   getMe,
+  listFlats,
   listTechnicians,
   login,
   register,
@@ -31,5 +32,6 @@ router.patch("/avatar", authenticate, upload.single("avatar"), updateAvatar);
 router.delete("/avatar", authenticate, removeAvatar);
 router.patch("/change-password", authenticate, changePassword);
 router.get("/technicians", authenticate, authorizeRoles("admin"), listTechnicians);
+router.get("/flats", authenticate, authorizeRoles("admin"), listFlats);
 
 export default router;

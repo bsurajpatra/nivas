@@ -26,7 +26,7 @@ router.get(
 router.post(
   "/",
   authenticate,
-  authorizeRoles("resident"),
+  authorizeRoles("resident", "admin"),
   uploadIssueImage,
   createTicket
 );

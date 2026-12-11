@@ -493,3 +493,22 @@ export async function listTechnicians(_req, res, next) {
     return next(err);
   }
 }
+
+/**
+ * GET /api/auth/flats
+ * Lists all flats for admin society/unit maintenance ticket creation.
+ */
+export async function listFlats(_req, res, next) {
+  try {
+    const flats = await Flat.find()
+      .select("_id block flatNumber ownerName")
+      .sort({ block: 1, flatNumber: 1 });
+
+    return res.status(200).json({
+      success: true,
+      flats,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}

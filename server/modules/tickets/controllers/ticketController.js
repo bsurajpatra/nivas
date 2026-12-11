@@ -11,8 +11,12 @@ import {
   escapeRegex,
   parsePaginationQuery,
 } from "../../../utils/pagination.js";
+import Flat from "../../auth/models/Flat.js";
 import User from "../../auth/models/User.js";
-import Ticket, { TICKET_STATUSES } from "../models/Ticket.js";
+import Ticket, {
+  TICKET_CATEGORIES,
+  TICKET_STATUSES,
+} from "../models/Ticket.js";
 
 /**
  * Resolves the single responsible admin for a ticket: prefers the admin who
@@ -62,8 +66,33 @@ export async function listTickets(req, res, next) {
       baseMatch.assignedTo = new mongoose.Types.ObjectId(req.user.id);
     }
 
-    const { scope, search } = req.query;
+    const { scope, search, status, category, dateFrom, dateTo } = req.query;
     const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
+
+    if (status && !TICKET_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid status filter. Allowed: ${TICKET_STATUSES.join(", ")}.`,
+      });
+    }
+    if (category && !TICKET_CATEGORIES.includes(category)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid category filter. Allowed: ${TICKET_CATEGORIES.join(", ")}.`,
+      });
+    }
+    if (dateFrom && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateFrom))) {
+      return res.status(400).json({
+        success: false,
+        message: "dateFrom must be in YYYY-MM-DD format.",
+      });
+    }
+    if (dateTo && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateTo))) {
+      return res.status(400).json({
+        success: false,
+        message: "dateTo must be in YYYY-MM-DD format.",
+      });
+    }
 
     // Role-scoped counts remain accurate even when only one paginated slice is returned.
     const [activeCount, completedCount, openCount, unverifiedCount] =
@@ -82,9 +111,25 @@ export async function listTickets(req, res, next) {
 
     const scopedMatch = { ...baseMatch };
     if (scope === "queue") {
-      scopedMatch.status = { $in: ["Assigned", "In Progress"] };
+      const allowed = ["Assigned", "In Progress"];
+      scopedMatch.status = status
+        ? allowed.includes(status)
+          ? status
+          : "__none__"
+        : { $in: allowed };
     } else if (scope === "history") {
-      scopedMatch.status = { $in: ["Resolved", "Verified"] };
+      const allowed = ["Resolved", "Verified"];
+      scopedMatch.status = status
+        ? allowed.includes(status)
+          ? status
+          : "__none__"
+        : { $in: allowed };
+    } else if (status) {
+      scopedMatch.status = status;
+    }
+
+    if (category) {
+      scopedMatch.category = category;
     }
 
     const pipeline = [
@@ -137,6 +182,17 @@ export async function listTickets(req, res, next) {
       },
       { $project: { flatDoc: 0, createdByDoc: 0, assignedToDoc: 0 } },
     ];
+
+    if (dateFrom || dateTo) {
+      const range = {};
+      if (dateFrom) {
+        range.$gte = new Date(`${dateFrom}T00:00:00.000Z`);
+      }
+      if (dateTo) {
+        range.$lte = new Date(`${dateTo}T23:59:59.999Z`);
+      }
+      pipeline.push({ $match: { lastActivityAt: range } });
+    }
 
     const trimmedSearch = typeof search === "string" ? search.trim() : "";
     if (trimmedSearch) {
@@ -192,19 +248,23 @@ export async function listTickets(req, res, next) {
 }
 
 /**
- * POST /api/tickets (resident only)
- * Creates an Open maintenance ticket with an initial timeline entry and optional issueImage.
+ * POST /api/tickets (resident or admin)
+ * - Residents create flat-linked tickets starting in "Open" state.
+ * - Admins can create society-wide (flatId: null) or flat-specific tickets and
+ *   optionally assign a technician immediately upon creation.
  */
 export async function createTicket(req, res, next) {
   try {
-    if (!req.user.flatId) {
+    const isAdmin = req.user.role === "admin";
+    if (!isAdmin && !req.user.flatId) {
       return res.status(400).json({
         success: false,
         message: "Resident account must be linked to a flat to raise tickets.",
       });
     }
 
-    const { category, title, description } = req.body;
+    const { category, title, description, flatId: bodyFlatId, technicianId } =
+      req.body;
     if (!category || !title || !description) {
       return res.status(400).json({
         success: false,
@@ -212,25 +272,129 @@ export async function createTicket(req, res, next) {
       });
     }
 
+    let resolvedFlatId = isAdmin ? null : req.user.flatId;
+    let resolvedFlatDoc = null;
+    if (isAdmin && bodyFlatId) {
+      if (!mongoose.Types.ObjectId.isValid(String(bodyFlatId))) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid flatId provided.",
+        });
+      }
+      resolvedFlatDoc = await Flat.findById(bodyFlatId).select("flatNumber");
+      if (!resolvedFlatDoc) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected flat not found.",
+        });
+      }
+      resolvedFlatId = resolvedFlatDoc._id;
+    }
+
+    let assignedTechnician = null;
+    if (isAdmin && technicianId) {
+      assignedTechnician = await User.findOne({
+        _id: technicianId,
+        role: "technician",
+      }).select("name email phone role");
+      if (!assignedTechnician) {
+        return res.status(404).json({
+          success: false,
+          message: "Technician account not found.",
+        });
+      }
+    }
+
     const issueImageUrl = req.file ? `/uploads/${req.file.filename}` : "";
+    const now = new Date();
+    const initialTimeline = [
+      {
+        status: "Open",
+        updatedBy: req.user.id,
+        note: isAdmin
+          ? "Society maintenance ticket raised by admin"
+          : "Ticket raised by resident",
+        timestamp: now,
+      },
+    ];
+
+    if (assignedTechnician) {
+      initialTimeline.push({
+        status: "Assigned",
+        updatedBy: req.user.id,
+        note: `Assigned to ${assignedTechnician.name}`,
+        timestamp: now,
+      });
+    }
 
     const ticket = await Ticket.create({
-      flatId: req.user.flatId,
+      flatId: resolvedFlatId,
       createdBy: req.user.id,
+      assignedTo: assignedTechnician ? assignedTechnician._id : null,
+      assignedBy: assignedTechnician ? req.user.id : null,
       category,
       title: String(title).trim(),
       description: String(description).trim(),
       issueImageUrl,
-      status: "Open",
-      timeline: [
-        {
-          status: "Open",
-          updatedBy: req.user.id,
-          note: "Ticket raised by resident",
-          timestamp: new Date(),
-        },
-      ],
+      status: assignedTechnician ? "Assigned" : "Open",
+      timeline: initialTimeline,
     });
+
+    if (isAdmin) {
+      const [adminActor, flatResident] = await Promise.all([
+        User.findById(req.user.id).select("name email role"),
+        resolvedFlatId
+          ? User.findOne({
+              flatId: resolvedFlatId,
+              role: "resident",
+              email: { $exists: true, $ne: "" },
+            }).select("name email")
+          : Promise.resolve(null),
+      ]);
+
+      const flatLabel = resolvedFlatDoc?.flatNumber || "Society / Common Area";
+      const issuedBy = adminActor
+        ? {
+            name: adminActor.name,
+            email: adminActor.email,
+            role: adminActor.role,
+          }
+        : null;
+
+      if (assignedTechnician?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_ASSIGNED_WORKER, {
+          to: assignedTechnician.email,
+          name: assignedTechnician.name,
+          ticketId: ticket._id,
+          title: ticket.title,
+          category: ticket.category,
+          flatNumber: flatLabel,
+          description: ticket.description,
+          residentName: flatResident?.name || adminActor?.name || "Admin",
+          residentEmail: flatResident?.email || adminActor?.email || "",
+          note: `Assigned to ${assignedTechnician.name}`,
+          issuedBy,
+        });
+      }
+
+      if (assignedTechnician && flatResident?.email) {
+        tryEmitMail(MAIL_EVENTS.TICKET_ASSIGNED_RESIDENT, {
+          to: flatResident.email,
+          name: flatResident.name,
+          ticketId: ticket._id,
+          title: ticket.title,
+          category: ticket.category,
+          flatNumber: flatLabel,
+          workerName: assignedTechnician.name,
+          workerPhone: assignedTechnician.phone || "",
+          workerEmail: assignedTechnician.email,
+          note: `Assigned to ${assignedTechnician.name}`,
+          issuedBy,
+        });
+      }
+
+      return res.status(201).json({ success: true, ticket });
+    }
 
     const [resident, primaryAdmin] = await Promise.all([
       User.findById(req.user.id)
@@ -443,18 +607,29 @@ export async function updateTicketStatus(req, res, next) {
         ticket.resolvedImageUrl = `/uploads/${req.file.filename}`;
       }
     } else if (nextStatus === "Verified") {
-      if (role !== "resident") {
-        return res.status(403).json({
-          success: false,
-          message: "Forbidden: only the flat resident can verify a resolved fix.",
-        });
-      }
+      const isSocietyTicket = !ticket.flatId;
+      if (isSocietyTicket) {
+        if (!["admin", "resident"].includes(role)) {
+          return res.status(403).json({
+            success: false,
+            message:
+              "Forbidden: only an admin can verify society-wide maintenance tickets.",
+          });
+        }
+      } else {
+        if (role !== "resident") {
+          return res.status(403).json({
+            success: false,
+            message: "Forbidden: only the flat resident can verify a resolved fix.",
+          });
+        }
 
-      if (String(ticket.flatId) !== String(flatId)) {
-        return res.status(403).json({
-          success: false,
-          message: "Forbidden: you can only verify tickets for your own flat.",
-        });
+        if (String(ticket.flatId) !== String(flatId)) {
+          return res.status(403).json({
+            success: false,
+            message: "Forbidden: you can only verify tickets for your own flat.",
+          });
+        }
       }
 
       if (currentStatus !== "Resolved") {

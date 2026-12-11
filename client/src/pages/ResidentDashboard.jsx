@@ -8,7 +8,6 @@ import {
   Bell,
   Calendar,
   CheckCircle2,
-  Eye,
   Plus,
   Receipt,
   ShieldCheck,
@@ -23,8 +22,13 @@ import ProfilePanel from "../components/ProfilePanel";
 import SearchBar from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
-import TicketDetailsModal from "../components/TicketDetailsModal";
+import TicketFilters, {
+  INITIAL_TICKET_FILTERS,
+  buildTicketFilterParams,
+  hasActiveTicketFilters,
+} from "../components/TicketFilters";
 import TicketModal from "../components/TicketModal";
+import TicketTable from "../components/TicketTable";
 import VisitorPassModal from "../components/VisitorPassModal";
 import apiClient from "../api/client";
 import {
@@ -45,9 +49,9 @@ export default function ResidentDashboard() {
 
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [ticketSearch, setTicketSearch] = useState("");
+  const [ticketFilters, setTicketFilters] = useState(INITIAL_TICKET_FILTERS);
   const [modalMode, setModalMode] = useState("create");
   const [selectedTicket, setSelectedTicket] = useState(null);
-  const [previewTicket, setPreviewTicket] = useState(null);
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
 
   const [visitorSearch, setVisitorSearch] = useState("");
@@ -70,6 +74,7 @@ export default function ResidentDashboard() {
     endpoint: "/tickets",
     itemsKey: "tickets",
     search: ticketSearch,
+    extraParams: buildTicketFilterParams(ticketFilters),
     pageSize: 5,
     enabled: activeTab === "tickets",
     errorMessage: "Unable to load maintenance tickets.",
@@ -435,156 +440,44 @@ export default function ResidentDashboard() {
                 </div>
               </div>
 
-              {residentTicketsFeed.isInitialLoading &&
-              residentTicketsFeed.items.length === 0 ? (
-                <DottedLoader label="Loading maintenance tickets..." />
-              ) : residentTicketsFeed.items.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  {residentTicketsFeed.hasActiveSearch
-                    ? "No tickets match your search."
-                    : "No maintenance tickets raised yet."}
-                </p>
-              ) : (
-                <>
-                  <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
-                    <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
-                      <thead className="bg-[#FAF8F4]">
-                        <tr>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Ticket ID
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Title
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Category
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Details
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Status
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Updated
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                          >
-                            Actions
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2DBD0] bg-white">
-                        {residentTicketsFeed.items.map((ticket) => (
-                          <tr
-                            key={ticket._id}
-                            className="transition hover:bg-[#FAF8F4]/75"
-                          >
-                            <td
-                              className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#1E3A4C]"
-                              title={ticket._id}
-                            >
-                              {ticket._id
-                                ? `#${String(ticket._id).slice(-6).toUpperCase()}`
-                                : "—"}
-                            </td>
-                            <td className="max-w-xs px-4 py-3 font-semibold text-[#18222B]">
-                              {ticket.title}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#5A6872]">
-                              {ticket.category}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3">
-                              {ticket.description ||
-                              ticket.issueImageUrl ||
-                              ticket.resolvedImageUrl ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewTicket(ticket)}
-                                  aria-label={`View description and images for ${ticket.title}`}
-                                  title="View description & images"
-                                  className="inline-flex items-center justify-center rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] p-2 text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
-                                >
-                                  <Eye className="h-4 w-4" />
-                                </button>
-                              ) : (
-                                <span className="text-xs text-[#5A6872]">—</span>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3">
-                              <StatusBadge status={ticket.status} />
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                              {ticket.updatedAt || ticket.createdAt
-                                ? new Date(
-                                    ticket.updatedAt || ticket.createdAt
-                                  ).toLocaleString()
-                                : "—"}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-right">
-                              <div className="inline-flex items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setModalMode("inspect");
-                                    setSelectedTicket(ticket);
-                                    setIsTicketModalOpen(true);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
-                                >
-                                  <Eye className="h-3.5 w-3.5" />
-                                  <span>View Timeline</span>
-                                </button>
+              <TicketFilters
+                filters={ticketFilters}
+                onChange={setTicketFilters}
+              />
 
-                                {ticket.status === "Resolved" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleVerifyFix(ticket._id)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
-                                    style={{
-                                      backgroundColor: "var(--brand-secondary)",
-                                    }}
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    <span>Verify Fix</span>
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {(residentTicketsFeed.hasMore ||
-                    residentTicketsFeed.isLoadingMore) && (
-                    <div ref={residentTicketsFeed.sentinelRef}>
-                      <DottedLoader />
-                    </div>
-                  )}
-                </>
-              )}
+              <TicketTable
+                tickets={residentTicketsFeed.items}
+                isInitialLoading={residentTicketsFeed.isInitialLoading}
+                isLoadingMore={residentTicketsFeed.isLoadingMore}
+                hasMore={residentTicketsFeed.hasMore}
+                sentinelRef={residentTicketsFeed.sentinelRef}
+                emptyMessage={
+                  residentTicketsFeed.hasActiveSearch ||
+                  hasActiveTicketFilters(ticketFilters)
+                    ? "No tickets match your filters or search."
+                    : "No maintenance tickets raised yet."
+                }
+                onInspectTimeline={(ticket) => {
+                  setModalMode("inspect");
+                  setSelectedTicket(ticket);
+                  setIsTicketModalOpen(true);
+                }}
+                renderActions={(ticket) =>
+                  ticket.status === "Resolved" ? (
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyFix(ticket._id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
+                      style={{
+                        backgroundColor: "var(--brand-secondary)",
+                      }}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Verify Fix</span>
+                    </button>
+                  ) : null
+                }
+              />
             </section>
           )}
 
@@ -776,11 +669,6 @@ export default function ResidentDashboard() {
         onClose={() => setIsTicketModalOpen(false)}
         onSubmitCreate={handleCreateTicket}
         onVerifyFix={handleVerifyFix}
-      />
-
-      <TicketDetailsModal
-        ticket={previewTicket}
-        onClose={() => setPreviewTicket(null)}
       />
 
       <VisitorPassModal

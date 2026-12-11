@@ -4,15 +4,18 @@
  * a dedicated Complete Fix modal for resolution notes/photos, and timeline inspection.
  */
 import { useEffect, useState } from "react";
-import { CheckCircle2, Eye, Play, Upload, Wrench, X } from "lucide-react";
+import { CheckCircle2, Play, Upload, Wrench, X } from "lucide-react";
 import apiClient from "../api/client";
 import { extractErrorMessage } from "../hooks/useAutoDismissMessage";
 import { useServerFeed } from "../hooks/useServerFeed";
-import DottedLoader from "./DottedLoader";
 import SearchBar from "./SearchBar";
-import StatusBadge from "./StatusBadge";
-import TicketDetailsModal from "./TicketDetailsModal";
+import TicketFilters, {
+  INITIAL_TICKET_FILTERS,
+  buildTicketFilterParams,
+  hasActiveTicketFilters,
+} from "./TicketFilters";
 import TicketModal from "./TicketModal";
+import TicketTable from "./TicketTable";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -25,16 +28,24 @@ export default function TechnicianTicketQueue({
 }) {
   const normalizedMode = mode === "queue" ? "queue" : "history";
   const [selectedTicket, setSelectedTicket] = useState(null);
-  const [previewTicket, setPreviewTicket] = useState(null);
   const [resolvingTicket, setResolvingTicket] = useState(null);
   const [resolutionNote, setResolutionNote] = useState("");
   const [resolvedImage, setResolvedImage] = useState(null);
   const [submittingFix, setSubmittingFix] = useState(false);
   const [searchByMode, setSearchByMode] = useState({ queue: "", history: "" });
+  const [filtersByMode, setFiltersByMode] = useState({
+    queue: { ...INITIAL_TICKET_FILTERS },
+    history: { ...INITIAL_TICKET_FILTERS },
+  });
 
   const activeSearch = searchByMode[normalizedMode] || "";
   const setActiveSearch = (value) =>
     setSearchByMode((prev) => ({ ...prev, [normalizedMode]: value }));
+
+  const activeFilters =
+    filtersByMode[normalizedMode] || INITIAL_TICKET_FILTERS;
+  const setActiveFilters = (nextFilters) =>
+    setFiltersByMode((prev) => ({ ...prev, [normalizedMode]: nextFilters }));
 
   const {
     items: displayedTickets,
@@ -49,7 +60,10 @@ export default function TechnicianTicketQueue({
     endpoint: "/tickets",
     itemsKey: "tickets",
     search: activeSearch,
-    extraParams: { scope: normalizedMode },
+    extraParams: {
+      scope: normalizedMode,
+      ...buildTicketFilterParams(activeFilters),
+    },
     pageSize: 5,
     errorMessage: "Unable to load assigned tickets.",
     onError: (message) => onFeedback?.({ type: "error", message }),
@@ -196,170 +210,55 @@ export default function TechnicianTicketQueue({
           />
         </div>
 
-        {isInitialLoading && displayedTickets.length === 0 ? (
-          <DottedLoader label="Loading tickets..." />
-        ) : displayedTickets.length === 0 ? (
-          <p className="text-sm text-[#5A6872]">
-            {hasActiveSearch
-              ? "No tickets match your search."
+        <TicketFilters
+          filters={activeFilters}
+          onChange={setActiveFilters}
+        />
+
+        <TicketTable
+          tickets={displayedTickets}
+          showFlat
+          isInitialLoading={isInitialLoading}
+          isLoadingMore={isLoadingMore}
+          hasMore={hasMore}
+          sentinelRef={sentinelRef}
+          loadingLabel="Loading tickets..."
+          emptyMessage={
+            hasActiveSearch || hasActiveTicketFilters(activeFilters)
+              ? "No tickets match your filters or search."
               : normalizedMode === "queue"
                 ? "No active tickets currently assigned to you."
-                : "No completed repairs recorded yet."}
-          </p>
-        ) : (
-          <>
-            <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
-            <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
-              <thead className="bg-[#FAF8F4]">
-                <tr>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Ticket ID
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Title
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Category
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Flat
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Details
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Status
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Updated
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                  >
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2DBD0] bg-white">
-                {displayedTickets.map((ticket) => (
-                  <tr
-                    key={ticket._id}
-                    className="transition hover:bg-[#FAF8F4]/75"
-                  >
-                    <td
-                      className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#1E3A4C]"
-                      title={ticket._id}
-                    >
-                      {ticket._id
-                        ? `#${String(ticket._id).slice(-6).toUpperCase()}`
-                        : "—"}
-                    </td>
-                    <td className="max-w-xs px-4 py-3 font-semibold text-[#18222B]">
-                      {ticket.title}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#5A6872]">
-                      {ticket.category}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#18222B]">
-                      {ticket.flatId?.flatNumber || "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      {ticket.description ||
-                      ticket.issueImageUrl ||
-                      ticket.resolvedImageUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewTicket(ticket)}
-                          aria-label={`View description and images for ${ticket.title}`}
-                          title="View description & images"
-                          className="inline-flex items-center justify-center rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] p-2 text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      ) : (
-                        <span className="text-xs text-[#5A6872]">—</span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <StatusBadge status={ticket.status} />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                      {ticket.updatedAt || ticket.createdAt
-                        ? new Date(
-                            ticket.updatedAt || ticket.createdAt
-                          ).toLocaleString()
-                        : "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTicket(ticket)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold text-[#1E3A4C] transition hover:bg-[#F1ECE4] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>View Timeline</span>
-                        </button>
+                : "No completed repairs recorded yet."
+          }
+          onInspectTimeline={setSelectedTicket}
+          renderActions={(ticket) => (
+            <>
+              {ticket.status === "Assigned" && (
+                <button
+                  type="button"
+                  onClick={() => handleStartWork(ticket._id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
+                  style={{ backgroundColor: "var(--brand-primary)" }}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Start Work</span>
+                </button>
+              )}
 
-                        {ticket.status === "Assigned" && (
-                          <button
-                            type="button"
-                            onClick={() => handleStartWork(ticket._id)}
-                            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
-                            style={{ backgroundColor: "var(--brand-primary)" }}
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            <span>Start Work</span>
-                          </button>
-                        )}
-
-                        {ticket.status === "In Progress" && (
-                          <button
-                            type="button"
-                            onClick={() => openResolveModal(ticket)}
-                            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
-                            style={{ backgroundColor: "var(--brand-secondary)" }}
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Complete Fix</span>
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {(hasMore || isLoadingMore) && (
-            <div ref={sentinelRef}>
-              <DottedLoader />
-            </div>
+              {ticket.status === "In Progress" && (
+                <button
+                  type="button"
+                  onClick={() => openResolveModal(ticket)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
+                  style={{ backgroundColor: "var(--brand-secondary)" }}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Complete Fix</span>
+                </button>
+              )}
+            </>
           )}
-        </>
-        )}
+        />
       </section>
 
       {/* Complete Fix Modal for In Progress tickets */}
@@ -464,11 +363,6 @@ export default function TechnicianTicketQueue({
         mode="inspect"
         ticket={selectedTicket}
         onClose={() => setSelectedTicket(null)}
-      />
-
-      <TicketDetailsModal
-        ticket={previewTicket}
-        onClose={() => setPreviewTicket(null)}
       />
     </>
   );
