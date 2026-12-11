@@ -1,13 +1,23 @@
 /**
- * Bookings & Amenities controller managing amenity catalogs, split visibility controls
- * (audienceVisibility + listingVisibility), slot generation, weekly flat quotas,
- * atomic double-booking prevention (11000 -> 409), and cancellations.
+ * Bookings & Amenities controller managing amenity catalogs, schedules with
+ * hour+minute precision, weekday availability, operational pause states, photos,
+ * split visibility controls, monthly flat quotas, atomic double-booking prevention,
+ * and cancellations.
  */
+import mongoose from "mongoose";
+import {
+  buildPaginationMeta,
+  parsePaginationQuery,
+} from "../../../utils/pagination.js";
 import Amenity, {
   AMENITY_AUDIENCE_VISIBILITIES,
   AMENITY_LISTING_VISIBILITIES,
+  AMENITY_OPERATIONAL_STATUSES,
+  AMENITY_WEEKDAYS,
 } from "../models/Amenity.js";
 import Booking from "../models/Booking.js";
+
+const UTC_DAY_TO_CODE = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function formatHourMinutes(totalMinutes) {
   const hrs = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
@@ -16,35 +26,77 @@ function formatHourMinutes(totalMinutes) {
 }
 
 function parseHhMmToMinutes(hhmm) {
-  const [h, m] = String(hhmm).split(":").map(Number);
-  return h * 60 + m;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  if (!match) return null;
+  const h = Number.parseInt(match[1], 10);
+  const m = Number.parseInt(match[2], 10);
+  if (h < 0 || h > 24 || m < 0 || m > 59 || (h === 24 && m !== 0)) {
+    return null;
+  }
+  return { hour: h, minute: m, totalMinutes: h * 60 + m };
 }
 
-/**
- * Computes Monday..Sunday ISO date bounds (YYYY-MM-DD) for the week containing `dateStr`,
- * so per-flat weekly booking quotas are enforced consistently.
- */
-function getWeekBounds(dateStr) {
+function getAmenityOpenMins(amenity) {
+  return Number(amenity.openHour || 0) * 60 + Number(amenity.openMinute || 0);
+}
+
+function getAmenityCloseMins(amenity) {
+  return Number(amenity.closeHour || 0) * 60 + Number(amenity.closeMinute || 0);
+}
+
+function getWeekdayCode(dateStr) {
   const target = new Date(`${dateStr}T00:00:00Z`);
-  const utcDay = target.getUTCDay(); // 0 = Sun .. 6 = Sat
-  const diffToMonday = utcDay === 0 ? -6 : 1 - utcDay;
+  if (Number.isNaN(target.getTime())) return null;
+  return UTC_DAY_TO_CODE[target.getUTCDay()];
+}
 
-  const monday = new Date(target);
-  monday.setUTCDate(target.getUTCDate() + diffToMonday);
-
-  const sunday = new Date(monday);
-  sunday.setUTCDate(monday.getUTCDate() + 6);
-
+function getMonthBounds(dateStr) {
+  const monthPrefix = String(dateStr).slice(0, 7);
   return {
-    weekStart: monday.toISOString().slice(0, 10),
-    weekEnd: sunday.toISOString().slice(0, 10),
+    monthStart: `${monthPrefix}-01`,
+    monthEnd: `${monthPrefix}-31`,
   };
 }
 
+function parseAvailableDays(rawDays) {
+  if (rawDays === undefined) return undefined;
+  let list = rawDays;
+  if (typeof rawDays === "string") {
+    const trimmed = rawDays.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        list = JSON.parse(trimmed);
+      } catch {
+        return { error: "availableDays must be a valid JSON array of weekdays." };
+      }
+    } else {
+      list = trimmed
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+  }
+  if (!Array.isArray(list) || list.length === 0) {
+    return { error: "Select at least one operating weekday." };
+  }
+  const deduped = [...new Set(list)];
+  const invalid = deduped.filter((day) => !AMENITY_WEEKDAYS.includes(day));
+  if (invalid.length > 0) {
+    return {
+      error: `Invalid weekday(s): ${invalid.join(", ")}. Allowed: ${AMENITY_WEEKDAYS.join(", ")}.`,
+    };
+  }
+  return { days: deduped };
+}
+
 /**
- * Validates independent amenity visibility fields when supplied in request payloads.
+ * Validates independent amenity visibility and operational fields.
  */
-function validateAmenityVisibilityFields({ audienceVisibility, listingVisibility }) {
+function validateAmenityStatusFields({
+  audienceVisibility,
+  listingVisibility,
+  operationalStatus,
+}) {
   if (
     audienceVisibility !== undefined &&
     !AMENITY_AUDIENCE_VISIBILITIES.includes(audienceVisibility)
@@ -57,30 +109,100 @@ function validateAmenityVisibilityFields({ audienceVisibility, listingVisibility
   ) {
     return `Invalid listingVisibility. Allowed: ${AMENITY_LISTING_VISIBILITIES.join(", ")}.`;
   }
+  if (
+    operationalStatus !== undefined &&
+    !AMENITY_OPERATIONAL_STATUSES.includes(operationalStatus)
+  ) {
+    return `Invalid operationalStatus. Allowed: ${AMENITY_OPERATIONAL_STATUSES.join(", ")}.`;
+  }
   return null;
+}
+
+function resolveTimeFields(body, fallbackAmenity = null) {
+  let openHour = fallbackAmenity ? Number(fallbackAmenity.openHour) : undefined;
+  let openMinute = fallbackAmenity ? Number(fallbackAmenity.openMinute || 0) : 0;
+  let closeHour = fallbackAmenity ? Number(fallbackAmenity.closeHour) : undefined;
+  let closeMinute = fallbackAmenity ? Number(fallbackAmenity.closeMinute || 0) : 0;
+
+  if (body.openTime !== undefined) {
+    const parsedOpen = parseHhMmToMinutes(body.openTime);
+    if (!parsedOpen || parsedOpen.hour > 23) {
+      return { error: "openTime must be a valid HH:mm time (00:00 to 23:59)." };
+    }
+    openHour = parsedOpen.hour;
+    openMinute = parsedOpen.minute;
+  } else {
+    if (body.openHour !== undefined) openHour = Number(body.openHour);
+    if (body.openMinute !== undefined) openMinute = Number(body.openMinute);
+  }
+
+  if (body.closeTime !== undefined) {
+    const parsedClose = parseHhMmToMinutes(body.closeTime);
+    if (!parsedClose) {
+      return { error: "closeTime must be a valid HH:mm time (up to 24:00)." };
+    }
+    closeHour = parsedClose.hour;
+    closeMinute = parsedClose.minute;
+  } else {
+    if (body.closeHour !== undefined) closeHour = Number(body.closeHour);
+    if (body.closeMinute !== undefined) closeMinute = Number(body.closeMinute);
+  }
+
+  if (
+    !Number.isInteger(openHour) ||
+    openHour < 0 ||
+    openHour > 23 ||
+    !Number.isInteger(openMinute) ||
+    openMinute < 0 ||
+    openMinute > 59
+  ) {
+    return { error: "Invalid opening hour or minute." };
+  }
+
+  if (
+    !Number.isInteger(closeHour) ||
+    closeHour < 0 ||
+    closeHour > 24 ||
+    !Number.isInteger(closeMinute) ||
+    closeMinute < 0 ||
+    closeMinute > 59 ||
+    (closeHour === 24 && closeMinute !== 0)
+  ) {
+    return { error: "Invalid closing hour or minute." };
+  }
+
+  const openTotal = openHour * 60 + openMinute;
+  const closeTotal = closeHour * 60 + closeMinute;
+  if (closeTotal <= openTotal) {
+    return { error: "Closing time must be later than opening time." };
+  }
+
+  return { openHour, openMinute, closeHour, closeMinute };
 }
 
 /**
  * GET /api/bookings/amenities (and /api/amenities)
- * Admins see all amenities (optionally filtered by audienceVisibility / listingVisibility).
- * Residents and non-admins only see amenities with audienceVisibility="all_residents"
- * AND listingVisibility="active".
+ * Admins see all amenities (optionally filtered by visibility/status).
+ * Residents and non-admins see amenities with audienceVisibility="all_residents"
+ * AND listingVisibility="active" (including paused amenities so residents see the pause notice).
  */
 export async function listAmenities(req, res, next) {
   try {
     const filter = {};
 
     if (req.user.role === "admin") {
-      const { audienceVisibility, listingVisibility } = req.query;
-      const validationError = validateAmenityVisibilityFields({
+      const { audienceVisibility, listingVisibility, operationalStatus } = req.query;
+      const validationError = validateAmenityStatusFields({
         audienceVisibility,
         listingVisibility,
+        operationalStatus,
       });
       if (validationError) {
         return res.status(400).json({ success: false, message: validationError });
       }
       if (audienceVisibility) filter.audienceVisibility = audienceVisibility;
       if (listingVisibility) filter.listingVisibility = listingVisibility;
+      if (operationalStatus) filter.operationalStatus = operationalStatus;
     } else {
       // Treat legacy records missing visibility fields as default "all_residents" + "active".
       filter.$and = [
@@ -108,57 +230,204 @@ export async function listAmenities(req, res, next) {
 
 /**
  * POST /api/bookings/amenities (admin only)
- * Creates an amenity with independent audienceVisibility and listingVisibility settings.
+ * Creates an amenity with hour+minute schedule, weekdays, monthly quota,
+ * operational status (active/paused), optional photo, and visibility settings.
  */
 export async function createAmenity(req, res, next) {
   try {
     const {
       name,
       description,
-      openHour,
-      closeHour,
       slotDurationMins,
+      availableDays,
+      maxBookingsPerFlatPerMonth,
       maxBookingsPerFlatPerWeek,
+      operationalStatus,
+      pauseReason,
       audienceVisibility,
       listingVisibility,
     } = req.body;
 
-    if (!name || openHour === undefined || closeHour === undefined) {
+    if (!name || !String(name).trim()) {
       return res.status(400).json({
         success: false,
-        message: "Amenity name, openHour, and closeHour are required.",
+        message: "Amenity name is required.",
       });
     }
 
-    if (Number(closeHour) <= Number(openHour)) {
-      return res.status(400).json({
-        success: false,
-        message: "closeHour must be greater than openHour.",
-      });
+    const timeResult = resolveTimeFields(req.body);
+    if (timeResult.error) {
+      return res.status(400).json({ success: false, message: timeResult.error });
     }
 
-    const visibilityError = validateAmenityVisibilityFields({
+    const daysResult = parseAvailableDays(availableDays);
+    if (daysResult?.error) {
+      return res.status(400).json({ success: false, message: daysResult.error });
+    }
+
+    const statusError = validateAmenityStatusFields({
       audienceVisibility,
       listingVisibility,
+      operationalStatus,
     });
-    if (visibilityError) {
-      return res.status(400).json({ success: false, message: visibilityError });
+    if (statusError) {
+      return res.status(400).json({ success: false, message: statusError });
+    }
+
+    const parsedDuration =
+      slotDurationMins !== undefined ? Number(slotDurationMins) : 60;
+    if (!Number.isInteger(parsedDuration) || parsedDuration < 15 || parsedDuration > 480) {
+      return res.status(400).json({
+        success: false,
+        message: "slotDurationMins must be an integer between 15 and 480 minutes.",
+      });
+    }
+
+    const parsedMonthlyCap =
+      maxBookingsPerFlatPerMonth !== undefined
+        ? Number(maxBookingsPerFlatPerMonth)
+        : 4;
+    if (!Number.isInteger(parsedMonthlyCap) || parsedMonthlyCap < 1) {
+      return res.status(400).json({
+        success: false,
+        message: "maxBookingsPerFlatPerMonth must be at least 1.",
+      });
     }
 
     const amenity = await Amenity.create({
       name: String(name).trim(),
       description: description ? String(description).trim() : "",
-      openHour: Number(openHour),
-      closeHour: Number(closeHour),
-      slotDurationMins: slotDurationMins ? Number(slotDurationMins) : undefined,
-      maxBookingsPerFlatPerWeek: maxBookingsPerFlatPerWeek
-        ? Number(maxBookingsPerFlatPerWeek)
-        : undefined,
-      audienceVisibility: audienceVisibility || undefined,
-      listingVisibility: listingVisibility || undefined,
+      imageUrl: req.file ? `/uploads/${req.file.filename}` : "",
+      openHour: timeResult.openHour,
+      openMinute: timeResult.openMinute,
+      closeHour: timeResult.closeHour,
+      closeMinute: timeResult.closeMinute,
+      slotDurationMins: parsedDuration,
+      availableDays: daysResult?.days || [...AMENITY_WEEKDAYS],
+      maxBookingsPerFlatPerMonth: parsedMonthlyCap,
+      ...(maxBookingsPerFlatPerWeek
+        ? { maxBookingsPerFlatPerWeek: Number(maxBookingsPerFlatPerWeek) }
+        : {}),
+      operationalStatus: operationalStatus || "active",
+      pauseReason: pauseReason ? String(pauseReason).trim() : "",
+      audienceVisibility: audienceVisibility || "all_residents",
+      listingVisibility: listingVisibility || "active",
     });
 
     return res.status(201).json({ success: true, amenity });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PATCH /api/bookings/amenities/:id (admin only)
+ * Updates amenity configuration, schedule, weekdays, monthly quota,
+ * operational pause state, photo, and visibility options.
+ */
+export async function updateAmenity(req, res, next) {
+  try {
+    const amenity = await Amenity.findById(req.params.id);
+    if (!amenity) {
+      return res.status(404).json({
+        success: false,
+        message: "Amenity not found.",
+      });
+    }
+
+    const {
+      name,
+      description,
+      slotDurationMins,
+      availableDays,
+      maxBookingsPerFlatPerMonth,
+      operationalStatus,
+      pauseReason,
+      audienceVisibility,
+      listingVisibility,
+      removeImage,
+    } = req.body;
+
+    const statusError = validateAmenityStatusFields({
+      audienceVisibility,
+      listingVisibility,
+      operationalStatus,
+    });
+    if (statusError) {
+      return res.status(400).json({ success: false, message: statusError });
+    }
+
+    const timeResult = resolveTimeFields(req.body, amenity);
+    if (timeResult.error) {
+      return res.status(400).json({ success: false, message: timeResult.error });
+    }
+
+    const daysResult = parseAvailableDays(availableDays);
+    if (daysResult?.error) {
+      return res.status(400).json({ success: false, message: daysResult.error });
+    }
+
+    if (slotDurationMins !== undefined) {
+      const parsedDuration = Number(slotDurationMins);
+      if (!Number.isInteger(parsedDuration) || parsedDuration < 15 || parsedDuration > 480) {
+        return res.status(400).json({
+          success: false,
+          message: "slotDurationMins must be an integer between 15 and 480 minutes.",
+        });
+      }
+      amenity.slotDurationMins = parsedDuration;
+    }
+
+    if (maxBookingsPerFlatPerMonth !== undefined) {
+      const parsedMonthlyCap = Number(maxBookingsPerFlatPerMonth);
+      if (!Number.isInteger(parsedMonthlyCap) || parsedMonthlyCap < 1) {
+        return res.status(400).json({
+          success: false,
+          message: "maxBookingsPerFlatPerMonth must be at least 1.",
+        });
+      }
+      amenity.maxBookingsPerFlatPerMonth = parsedMonthlyCap;
+    }
+
+    if (name !== undefined && String(name).trim()) {
+      amenity.name = String(name).trim();
+    }
+    if (description !== undefined) {
+      amenity.description = String(description).trim();
+    }
+
+    amenity.openHour = timeResult.openHour;
+    amenity.openMinute = timeResult.openMinute;
+    amenity.closeHour = timeResult.closeHour;
+    amenity.closeMinute = timeResult.closeMinute;
+
+    if (daysResult?.days) {
+      amenity.availableDays = daysResult.days;
+    }
+    if (operationalStatus !== undefined) {
+      amenity.operationalStatus = operationalStatus;
+      if (operationalStatus === "active" && pauseReason === undefined) {
+        amenity.pauseReason = "";
+      }
+    }
+    if (pauseReason !== undefined) {
+      amenity.pauseReason = String(pauseReason).trim();
+    }
+    if (audienceVisibility !== undefined) {
+      amenity.audienceVisibility = audienceVisibility;
+    }
+    if (listingVisibility !== undefined) {
+      amenity.listingVisibility = listingVisibility;
+    }
+
+    if (req.file) {
+      amenity.imageUrl = `/uploads/${req.file.filename}`;
+    } else if (removeImage === true || removeImage === "true") {
+      amenity.imageUrl = "";
+    }
+
+    await amenity.save();
+    return res.status(200).json({ success: true, amenity });
   } catch (err) {
     return next(err);
   }
@@ -179,7 +448,7 @@ export async function updateAmenityVisibility(req, res, next) {
       });
     }
 
-    const visibilityError = validateAmenityVisibilityFields({
+    const visibilityError = validateAmenityStatusFields({
       audienceVisibility,
       listingVisibility,
     });
@@ -211,8 +480,7 @@ export async function updateAmenityVisibility(req, res, next) {
 
 /**
  * GET /api/bookings/slots?amenityId=...&date=YYYY-MM-DD
- * Generates time slots between openHour and closeHour and marks booked ones.
- * Blocks residents from inspecting slots of committee-only or archived amenities.
+ * Generates time slots respecting hour+minute bounds, weekday availability, and pause status.
  */
 export async function getSlots(req, res, next) {
   try {
@@ -247,6 +515,39 @@ export async function getSlots(req, res, next) {
       }
     }
 
+    if (amenity.operationalStatus === "paused") {
+      const reasonSuffix = amenity.pauseReason ? ` (${amenity.pauseReason})` : "";
+      return res.status(200).json({
+        success: true,
+        amenity,
+        date: String(date),
+        slots: [],
+        bookedStartTimes: [],
+        isPaused: true,
+        isOpenOnDate: false,
+        unavailableMessage: `${amenity.name} is temporarily paused${reasonSuffix}.`,
+      });
+    }
+
+    const weekday = getWeekdayCode(String(date));
+    const allowedDays =
+      Array.isArray(amenity.availableDays) && amenity.availableDays.length > 0
+        ? amenity.availableDays
+        : AMENITY_WEEKDAYS;
+
+    if (!weekday || !allowedDays.includes(weekday)) {
+      return res.status(200).json({
+        success: true,
+        amenity,
+        date: String(date),
+        slots: [],
+        bookedStartTimes: [],
+        isPaused: false,
+        isOpenOnDate: false,
+        unavailableMessage: `${amenity.name} is closed on ${weekday || "this day"}.`,
+      });
+    }
+
     const activeBookings = await Booking.find({
       amenityId,
       date: String(date),
@@ -256,8 +557,8 @@ export async function getSlots(req, res, next) {
     const bookedStartTimes = new Set(activeBookings.map((b) => b.startTime));
 
     const slots = [];
-    const startMin = amenity.openHour * 60;
-    const endMin = amenity.closeHour * 60;
+    const startMin = getAmenityOpenMins(amenity);
+    const endMin = getAmenityCloseMins(amenity);
     const step = amenity.slotDurationMins;
 
     for (let cursor = startMin; cursor + step <= endMin; cursor += step) {
@@ -276,6 +577,9 @@ export async function getSlots(req, res, next) {
       date: String(date),
       slots,
       bookedStartTimes: Array.from(bookedStartTimes),
+      isPaused: false,
+      isOpenOnDate: true,
+      unavailableMessage: "",
     });
   } catch (err) {
     return next(err);
@@ -284,17 +588,48 @@ export async function getSlots(req, res, next) {
 
 /**
  * GET /api/bookings
- * Residents see their own flat's bookings; admins see all bookings.
+ * Residents see their own flat's bookings; admins see all bookings (optionally
+ * filtered by ?amenityId and paginated via ?page/?limit with booker details).
  */
 export async function listBookings(req, res, next) {
   try {
     const filter = req.user.role === "admin" ? {} : { flatId: req.user.flatId };
-    const bookings = await Booking.find(filter)
-      .populate("amenityId", "name audienceVisibility listingVisibility")
-      .populate("flatId", "block flatNumber")
-      .sort({ date: -1, startTime: -1 });
+    if (req.query.amenityId) {
+      if (!mongoose.Types.ObjectId.isValid(String(req.query.amenityId))) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid amenityId filter.",
+        });
+      }
+      filter.amenityId = String(req.query.amenityId);
+    }
 
-    return res.status(200).json({ success: true, bookings });
+    const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
+
+    const query = Booking.find(filter)
+      .populate(
+        "amenityId",
+        "name audienceVisibility listingVisibility operationalStatus"
+      )
+      .populate("flatId", "block flatNumber")
+      .populate("bookedBy", "name email phone")
+      .sort({ date: -1, startTime: -1, createdAt: -1 });
+
+    let bookings = [];
+    let pagination = null;
+
+    if (isPaginated) {
+      const [items, totalItems] = await Promise.all([
+        query.skip(skip).limit(limit),
+        Booking.countDocuments(filter),
+      ]);
+      bookings = items;
+      pagination = buildPaginationMeta(totalItems, page, limit);
+    } else {
+      bookings = await query;
+    }
+
+    return res.status(200).json({ success: true, bookings, pagination });
   } catch (err) {
     return next(err);
   }
@@ -302,8 +637,8 @@ export async function listBookings(req, res, next) {
 
 /**
  * POST /api/bookings (resident only)
- * Enforces flat ownership, active+resident-visible amenity checks, slot alignment,
- * weekly quota, and unique active slot invariant.
+ * Enforces flat ownership, active+unpaused+weekday amenity checks, slot alignment,
+ * monthly flat quota, and unique active slot invariant.
  */
 export async function createBooking(req, res, next) {
   try {
@@ -351,9 +686,31 @@ export async function createBooking(req, res, next) {
       });
     }
 
-    const startMins = parseHhMmToMinutes(startTime);
-    const openMins = amenity.openHour * 60;
-    const closeMins = amenity.closeHour * 60;
+    if (amenity.operationalStatus === "paused") {
+      const reasonSuffix = amenity.pauseReason ? ` (${amenity.pauseReason})` : "";
+      return res.status(400).json({
+        success: false,
+        message: `${amenity.name} is temporarily paused${reasonSuffix} and cannot accept bookings.`,
+      });
+    }
+
+    const weekday = getWeekdayCode(String(date));
+    const allowedDays =
+      Array.isArray(amenity.availableDays) && amenity.availableDays.length > 0
+        ? amenity.availableDays
+        : AMENITY_WEEKDAYS;
+
+    if (!weekday || !allowedDays.includes(weekday)) {
+      return res.status(400).json({
+        success: false,
+        message: `${amenity.name} is not open on ${weekday || "the selected day"}.`,
+      });
+    }
+
+    const parsedStart = parseHhMmToMinutes(startTime);
+    const startMins = parsedStart ? parsedStart.totalMinutes : -1;
+    const openMins = getAmenityOpenMins(amenity);
+    const closeMins = getAmenityCloseMins(amenity);
     const derivedEndMins = startMins + amenity.slotDurationMins;
 
     if (
@@ -369,19 +726,20 @@ export async function createBooking(req, res, next) {
 
     const resolvedEndTime = endTime || formatHourMinutes(derivedEndMins);
 
-    // Enforce weekly quota for this flat + amenity across confirmed bookings.
-    const { weekStart, weekEnd } = getWeekBounds(String(date));
-    const weeklyCount = await Booking.countDocuments({
+    // Enforce monthly quota for this flat + amenity across confirmed bookings.
+    const monthlyLimit = Number(amenity.maxBookingsPerFlatPerMonth || 4);
+    const { monthStart, monthEnd } = getMonthBounds(String(date));
+    const monthlyCount = await Booking.countDocuments({
       amenityId: amenity._id,
       flatId: req.user.flatId,
       status: "confirmed",
-      date: { $gte: weekStart, $lte: weekEnd },
+      date: { $gte: monthStart, $lte: monthEnd },
     });
 
-    if (weeklyCount >= amenity.maxBookingsPerFlatPerWeek) {
+    if (monthlyCount >= monthlyLimit) {
       return res.status(400).json({
         success: false,
-        message: `Weekly booking limit (${amenity.maxBookingsPerFlatPerWeek}) reached for ${amenity.name}.`,
+        message: `Monthly booking limit (${monthlyLimit}) reached for ${amenity.name}.`,
       });
     }
 

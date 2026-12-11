@@ -17,6 +17,7 @@ const STATUS_STYLE_MAP = {
   pending: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   unpaid: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   draft: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
+  paused: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   "checked in": { bg: "#E0F2FE", fg: "#0369A1" },
   active: { bg: "#E0F2FE", fg: "#0369A1" },
   expected: { bg: "#E0F2FE", fg: "#0369A1" },

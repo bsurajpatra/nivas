@@ -13,20 +13,23 @@ import {
   Pin,
   Plus,
   Receipt,
+  Settings2,
   Trash2,
   Wrench,
 } from "lucide-react";
+import AmenityModal, { formatTimeDisplay } from "../components/AmenityModal";
 import DottedLoader from "../components/DottedLoader";
 import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import { isPdfAttachment } from "../components/NoticeAttachment";
 import NoticeModal from "../components/NoticeModal";
 import ProfilePanel from "../components/ProfilePanel";
-import SearchBar from "../components/SearchBar";
+import SearchBar, { matchesSearchQuery } from "../components/SearchBar";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import TicketModal from "../components/TicketModal";
 import apiClient from "../api/client";
+import { env } from "../config/env";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -76,15 +79,10 @@ export default function AdminDashboard() {
   const [noticeSearch, setNoticeSearch] = useState("");
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
-  // Dedicated Amenity creation state (including two separate visibility options)
-  const [amenityName, setAmenityName] = useState("");
-  const [amenityDescription, setAmenityDescription] = useState("");
-  const [openHour, setOpenHour] = useState(6);
-  const [closeHour, setCloseHour] = useState(22);
-  const [amenityAudienceVisibility, setAmenityAudienceVisibility] =
-    useState("all_residents");
-  const [amenityListingVisibility, setAmenityListingVisibility] =
-    useState("active");
+  // Amenity modal & filter state
+  const [amenitySearch, setAmenitySearch] = useState("");
+  const [isAmenityCreateOpen, setIsAmenityCreateOpen] = useState(false);
+  const [managedAmenity, setManagedAmenity] = useState(null);
 
   // Notice creation & detail modal state
   const [isNoticeCreateOpen, setIsNoticeCreateOpen] = useState(false);
@@ -123,7 +121,6 @@ export default function AdminDashboard() {
       id: "amenities",
       label: "Amenities",
       icon: Building2,
-      badgeCount: amenities.length,
     },
     {
       id: "notices",
@@ -205,48 +202,18 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleCreateAmenity = async (event) => {
-    event.preventDefault();
-    setFeedback({ type: "", message: "" });
-    try {
-      await apiClient.post("/bookings/amenities", {
-        name: amenityName.trim(),
-        description: amenityDescription.trim(),
-        openHour: Number(openHour),
-        closeHour: Number(closeHour),
-        audienceVisibility: amenityAudienceVisibility,
-        listingVisibility: amenityListingVisibility,
-      });
-      setAmenityName("");
-      setAmenityDescription("");
-      setAmenityAudienceVisibility("all_residents");
-      setAmenityListingVisibility("active");
-      setFeedback({ type: "success", message: "Amenity added." });
-      loadAdminData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || "Failed to create amenity.",
-      });
-    }
+  const handleCreateAmenity = async (formData) => {
+    clearFeedback();
+    await apiClient.post("/bookings/amenities", formData);
+    setFeedback({ type: "success", message: "Amenity added." });
+    loadAdminData();
   };
 
-  // Updates an amenity's audienceVisibility or listingVisibility independently.
-  const handleAmenityVisibilityChange = async (amenityId, patch) => {
-    try {
-      await apiClient.patch(`/bookings/amenities/${amenityId}/visibility`, patch);
-      setFeedback({
-        type: "success",
-        message: "Amenity visibility updated.",
-      });
-      loadAdminData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message:
-          err.response?.data?.message || "Failed to update amenity visibility.",
-      });
-    }
+  const handleUpdateAmenity = async (amenityId, formData) => {
+    clearFeedback();
+    await apiClient.patch(`/bookings/amenities/${amenityId}`, formData);
+    setFeedback({ type: "success", message: "Amenity updated." });
+    loadAdminData();
   };
 
   const handleCreateNotice = async (formData) => {
@@ -415,192 +382,185 @@ export default function AdminDashboard() {
             </section>
           )}
 
-          {activeSection === "amenities" && (
-            <div className="grid gap-6 lg:grid-cols-3">
+          {activeSection === "amenities" && (() => {
+            const filteredAmenities = amenities.filter((amenity) =>
+              matchesSearchQuery(amenitySearch, [
+                amenity.name,
+                amenity.description,
+                amenity.operationalStatus,
+                amenity.audienceVisibility,
+                amenity.listingVisibility,
+              ])
+            );
+            return (
               <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-                <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-                  <Building2 className="h-4 w-4 text-[#D96B43]" />
-                  Add Amenity
-                </h2>
-                <form onSubmit={handleCreateAmenity} className="space-y-3">
-                  <input
-                    type="text"
-                    value={amenityName}
-                    onChange={(e) => setAmenityName(e.target.value)}
-                    placeholder="Amenity name (e.g., Tennis Court)"
-                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                    required
-                  />
-                  <input
-                    type="text"
-                    value={amenityDescription}
-                    onChange={(e) => setAmenityDescription(e.target.value)}
-                    placeholder="Description / location"
-                    className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                  />
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                        Open Hour (0-23)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={23}
-                        value={openHour}
-                        onChange={(e) => setOpenHour(e.target.value)}
-                        className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                        Close Hour (1-24)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={24}
-                        value={closeHour}
-                        onChange={(e) => setCloseHour(e.target.value)}
-                        className="w-full rounded-xl border border-[#E2DBD0] px-3 py-2 text-sm"
-                        required
-                      />
-                    </div>
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+                    <Building2 className="h-4 w-4 text-[#D96B43]" />
+                    Managed Amenities
+                  </h2>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <SearchBar
+                      value={amenitySearch}
+                      onChange={setAmenitySearch}
+                      placeholder="Search amenity, status..."
+                      ariaLabel="Search managed amenities"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsAmenityCreateOpen(true)}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:brightness-95"
+                      style={{ backgroundColor: "var(--brand-primary)" }}
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Amenity
+                    </button>
                   </div>
+                </div>
 
-                  {/* Two independent visibility options for Amenities */}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                        Audience Visibility
-                      </label>
-                      <select
-                        value={amenityAudienceVisibility}
-                        onChange={(e) =>
-                          setAmenityAudienceVisibility(e.target.value)
-                        }
-                        className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
-                      >
-                        {AMENITY_AUDIENCE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#5A6872]">
-                        Listing Visibility
-                      </label>
-                      <select
-                        value={amenityListingVisibility}
-                        onChange={(e) =>
-                          setAmenityListingVisibility(e.target.value)
-                        }
-                        className="w-full rounded-xl border border-[#E2DBD0] bg-white px-3 py-2 text-sm"
-                      >
-                        {AMENITY_LISTING_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
-                    style={{ backgroundColor: "var(--brand-primary)" }}
-                  >
-                    Create Amenity
-                  </button>
-                </form>
-              </section>
-
-              <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5 lg:col-span-2">
-                <h2 className="mb-4 text-base font-bold text-[#18222B]">
-                  Managed Amenities ({amenities.length})
-                </h2>
                 {amenities.length === 0 ? (
                   <p className="text-sm text-[#5A6872]">
                     No amenities configured yet.
                   </p>
+                ) : filteredAmenities.length === 0 ? (
+                  <p className="text-sm text-[#5A6872]">
+                    No amenities match your search.
+                  </p>
                 ) : (
-                  <div className="space-y-3">
-                    {amenities.map((amenity) => (
-                      <div
-                        key={amenity._id}
-                        className="rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-bold text-[#18222B]">
-                              {amenity.name}
-                            </h3>
-                            <p className="text-xs text-[#5A6872]">
-                              {amenity.openHour}:00 – {amenity.closeHour}:00 •{" "}
-                              {amenity.slotDurationMins}m slots • Max{" "}
-                              {amenity.maxBookingsPerFlatPerWeek}/week
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <StatusBadge status={amenity.audienceVisibility} />
-                            <StatusBadge status={amenity.listingVisibility} />
-                          </div>
-                        </div>
+                  <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+                    <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+                      <thead className="bg-[#FAF8F4]">
+                        <tr>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Amenity
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Schedule & Days
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Monthly Cap
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Status & Visibility
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                          >
+                            Action
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                        {filteredAmenities.map((amenity) => {
+                          const openLabel = formatTimeDisplay(
+                            amenity.openHour,
+                            amenity.openMinute
+                          );
+                          const closeLabel = formatTimeDisplay(
+                            amenity.closeHour,
+                            amenity.closeMinute
+                          );
+                          const daysLabel =
+                            Array.isArray(amenity.availableDays) &&
+                            amenity.availableDays.length > 0
+                              ? amenity.availableDays.length === 7
+                                ? "All Days"
+                                : amenity.availableDays.join(", ")
+                              : "All Days";
+                          const monthlyCap =
+                            amenity.maxBookingsPerFlatPerMonth ?? 4;
 
-                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="mb-1 block text-[11px] font-semibold uppercase text-[#5A6872]">
-                              Audience Visibility
-                            </label>
-                            <select
-                              value={amenity.audienceVisibility}
-                              onChange={(e) =>
-                                handleAmenityVisibilityChange(amenity._id, {
-                                  audienceVisibility: e.target.value,
-                                })
-                              }
-                              className="w-full rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium"
+                          return (
+                            <tr
+                              key={amenity._id}
+                              className="transition hover:bg-[#FAF8F4]/75"
                             >
-                              {AMENITY_AUDIENCE_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="mb-1 block text-[11px] font-semibold uppercase text-[#5A6872]">
-                              Listing Visibility
-                            </label>
-                            <select
-                              value={amenity.listingVisibility}
-                              onChange={(e) =>
-                                handleAmenityVisibilityChange(amenity._id, {
-                                  listingVisibility: e.target.value,
-                                })
-                              }
-                              className="w-full rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium"
-                            >
-                              {AMENITY_LISTING_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-3">
+                                  {amenity.imageUrl ? (
+                                    <img
+                                      src={`${env.apiBaseUrl}${amenity.imageUrl}`}
+                                      alt={amenity.name}
+                                      className="h-11 w-14 shrink-0 rounded-lg border border-[#E2DBD0] object-cover"
+                                    />
+                                  ) : (
+                                    <div className="flex h-11 w-14 shrink-0 items-center justify-center rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] text-[#5A6872]">
+                                      <Building2 className="h-4 w-4" />
+                                    </div>
+                                  )}
+                                  <div>
+                                    <p className="font-semibold text-[#18222B]">
+                                      {amenity.name}
+                                    </p>
+                                    {amenity.description && (
+                                      <p className="line-clamp-1 text-xs text-[#5A6872]">
+                                        {amenity.description}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3 text-xs">
+                                <p className="font-semibold text-[#18222B]">
+                                  {openLabel} – {closeLabel} •{" "}
+                                  {amenity.slotDurationMins}m slots
+                                </p>
+                                <p className="text-[#5A6872]">{daysLabel}</p>
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-[#1E3A4C]">
+                                {monthlyCap} / month
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="flex flex-wrap gap-1.5">
+                                  <StatusBadge
+                                    status={amenity.operationalStatus || "active"}
+                                  />
+                                  <StatusBadge status={amenity.audienceVisibility} />
+                                  <StatusBadge status={amenity.listingVisibility} />
+                                </div>
+                                {amenity.operationalStatus === "paused" &&
+                                  amenity.pauseReason && (
+                                    <p className="mt-1 text-[11px] text-[#B45309]">
+                                      {amenity.pauseReason}
+                                    </p>
+                                  )}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setManagedAmenity(amenity)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95"
+                                  style={{
+                                    backgroundColor: "var(--brand-secondary)",
+                                  }}
+                                >
+                                  <Settings2 className="h-3.5 w-3.5" />
+                                  Manage
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </section>
-            </div>
-          )}
+            );
+          })()}
 
           {activeSection === "notices" && (
             <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
@@ -909,6 +869,20 @@ export default function AdminDashboard() {
           setInspectedNotice(null);
         }}
         onSubmitCreate={handleCreateNotice}
+      />
+
+      <AmenityModal
+        isOpen={isAmenityCreateOpen || Boolean(managedAmenity)}
+        mode={isAmenityCreateOpen ? "create" : "manage"}
+        amenity={managedAmenity}
+        audienceOptions={AMENITY_AUDIENCE_OPTIONS}
+        listingOptions={AMENITY_LISTING_OPTIONS}
+        onClose={() => {
+          setIsAmenityCreateOpen(false);
+          setManagedAmenity(null);
+        }}
+        onSubmitCreate={handleCreateAmenity}
+        onSubmitUpdate={handleUpdateAmenity}
       />
     </div>
   );

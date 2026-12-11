@@ -4,6 +4,7 @@
 import { Router } from "express";
 import authenticate from "../../../middleware/auth.js";
 import authorizeRoles from "../../../middleware/rbac.js";
+import { uploadAmenityImage } from "../middleware/amenityUpload.js";
 import {
   cancelBooking,
   createAmenity,
@@ -11,13 +12,27 @@ import {
   getSlots,
   listAmenities,
   listBookings,
+  updateAmenity,
   updateAmenityVisibility,
 } from "../controllers/bookingController.js";
 
 const router = Router();
 
 router.get("/amenities", authenticate, listAmenities);
-router.post("/amenities", authenticate, authorizeRoles("admin"), createAmenity);
+router.post(
+  "/amenities",
+  authenticate,
+  authorizeRoles("admin"),
+  uploadAmenityImage,
+  createAmenity
+);
+router.patch(
+  "/amenities/:id",
+  authenticate,
+  authorizeRoles("admin"),
+  uploadAmenityImage,
+  updateAmenity
+);
 router.patch(
   "/amenities/:id/visibility",
   authenticate,

@@ -27,6 +27,7 @@ import TicketDetailsModal from "../components/TicketDetailsModal";
 import TicketModal from "../components/TicketModal";
 import VisitorPassModal from "../components/VisitorPassModal";
 import apiClient from "../api/client";
+import { env } from "../config/env";
 import {
   extractErrorMessage,
   useAutoDismissMessage,
@@ -43,6 +44,8 @@ export default function ResidentDashboard() {
   const [bookings, setBookings] = useState([]);
   const [slots, setSlots] = useState(DEFAULT_TIME_SLOTS);
   const [bookedSlots, setBookedSlots] = useState([]);
+  const [slotUnavailableMessage, setSlotUnavailableMessage] = useState("");
+  const [slotRefreshTick, setSlotRefreshTick] = useState(0);
   const [selectedAmenityId, setSelectedAmenityId] = useState("");
   const [selectedDate, setSelectedDate] = useState(() =>
     new Date().toISOString().slice(0, 10)
@@ -197,6 +200,7 @@ export default function ResidentDashboard() {
   useEffect(() => {
     if (!selectedAmenityId || !selectedDate) {
       setBookedSlots([]);
+      setSlotUnavailableMessage("");
       return;
     }
     apiClient
@@ -204,19 +208,19 @@ export default function ResidentDashboard() {
         params: { amenityId: selectedAmenityId, date: selectedDate },
       })
       .then(({ data }) => {
-        if (Array.isArray(data?.slots) && data.slots.length > 0) {
-          setSlots(data.slots);
-        }
+        setSlots(Array.isArray(data?.slots) ? data.slots : []);
         setBookedSlots(data?.bookedStartTimes || []);
+        setSlotUnavailableMessage(data?.unavailableMessage || "");
       })
       .catch((err) => {
         setBookedSlots([]);
+        setSlotUnavailableMessage("");
         setFeedback({
           type: "error",
           message: extractErrorMessage(err, "Unable to load amenity slots."),
         });
       });
-  }, [selectedAmenityId, selectedDate, setFeedback]);
+  }, [selectedAmenityId, selectedDate, slotRefreshTick, setFeedback]);
 
   const handleBookSlot = async () => {
     if (!selectedAmenityId || !selectedSlot) return;
@@ -233,6 +237,7 @@ export default function ResidentDashboard() {
         type: "success",
         message: "Amenity slot booked successfully.",
       });
+      setSlotRefreshTick((t) => t + 1);
       loadDashboardData();
     } catch (err) {
       setFeedback({
@@ -246,6 +251,7 @@ export default function ResidentDashboard() {
     try {
       await apiClient.patch(`/bookings/${bookingId}/cancel`);
       setFeedback({ type: "success", message: "Booking cancelled." });
+      setSlotRefreshTick((t) => t + 1);
       loadDashboardData();
     } catch (err) {
       setFeedback({
@@ -344,10 +350,49 @@ export default function ResidentDashboard() {
                   </h2>
                   {selectedAmenity && (
                     <span className="text-xs font-medium text-[#5A6872]">
-                      Weekly cap: {selectedAmenity.maxBookingsPerFlatPerWeek} slot(s)
+                      Monthly cap: {selectedAmenity.maxBookingsPerFlatPerMonth ?? 4} slot(s)
                     </span>
                   )}
                 </div>
+
+                {selectedAmenity && (
+                  <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3">
+                    {selectedAmenity.imageUrl && (
+                      <img
+                        src={`${env.apiBaseUrl}${selectedAmenity.imageUrl}`}
+                        alt={selectedAmenity.name}
+                        className="h-16 w-24 shrink-0 rounded-lg border border-[#E2DBD0] object-cover"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 text-xs text-[#5A6872]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-[#18222B]">
+                          {selectedAmenity.name}
+                        </span>
+                        <StatusBadge
+                          status={selectedAmenity.operationalStatus || "active"}
+                        />
+                      </div>
+                      <p className="mt-0.5">
+                        {String(selectedAmenity.openHour ?? 0).padStart(2, "0")}:
+                        {String(selectedAmenity.openMinute ?? 0).padStart(2, "0")}{" "}
+                        –{" "}
+                        {String(selectedAmenity.closeHour ?? 0).padStart(2, "0")}:
+                        {String(selectedAmenity.closeMinute ?? 0).padStart(2, "0")}{" "}
+                        • {selectedAmenity.slotDurationMins}m slots
+                        {Array.isArray(selectedAmenity.availableDays) &&
+                          selectedAmenity.availableDays.length > 0 &&
+                          selectedAmenity.availableDays.length < 7 &&
+                          ` • Open: ${selectedAmenity.availableDays.join(", ")}`}
+                      </p>
+                      {selectedAmenity.description && (
+                        <p className="mt-0.5 text-[#18222B]">
+                          {selectedAmenity.description}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="mb-4 grid gap-3 sm:grid-cols-2">
                   <div>
@@ -368,6 +413,9 @@ export default function ResidentDashboard() {
                         amenities.map((amenity) => (
                           <option key={amenity._id} value={amenity._id}>
                             {amenity.name}
+                            {amenity.operationalStatus === "paused"
+                              ? " (Paused)"
+                              : ""}
                           </option>
                         ))
                       )}
@@ -390,12 +438,22 @@ export default function ResidentDashboard() {
                   </div>
                 </div>
 
-                <SlotGrid
-                  slots={slots}
-                  bookedStartTimes={bookedSlots}
-                  selectedStartTime={selectedSlot?.startTime}
-                  onSelectSlot={setSelectedSlot}
-                />
+                {slotUnavailableMessage ? (
+                  <p className="rounded-xl border border-[#FEF3C7] bg-[#FEF3C7]/60 px-4 py-3 text-sm font-medium text-[#B45309]">
+                    {slotUnavailableMessage}
+                  </p>
+                ) : slots.length === 0 ? (
+                  <p className="text-sm text-[#5A6872]">
+                    No slots available for the selected schedule.
+                  </p>
+                ) : (
+                  <SlotGrid
+                    slots={slots}
+                    bookedStartTimes={bookedSlots}
+                    selectedStartTime={selectedSlot?.startTime}
+                    onSelectSlot={setSelectedSlot}
+                  />
+                )}
 
                 <div className="mt-4 flex justify-end">
                   <button
