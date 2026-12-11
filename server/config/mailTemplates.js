@@ -654,10 +654,112 @@ export function userInvitedTemplate({
   };
 }
 
+/**
+ * Sent when an administrator deactivates a resident or staff portal account.
+ */
+export function accountDeactivatedTemplate({ name, role, issuedBy }) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const roleLabel = String(role || "member");
+
+  return {
+    subject: "Your Nivas account has been deactivated",
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      `Your Nivas portal account (${roleLabel}) has been deactivated by the society administration.`,
+      "You will no longer be able to sign in or access the portal while the account remains deactivated.",
+      issuedBy ? `Updated by: ${formatActorLabel(issuedBy)}` : "",
+      "",
+      "If you believe this is a mistake, please contact your society admin.",
+      "",
+      "— Nivas",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: simpleEmailHtml(
+      "Account Deactivated",
+      `
+        <p>Hi ${safeName},</p>
+        <p>Your Nivas portal account (<strong>${escapeHtml(roleLabel)}</strong>) has been deactivated by the society administration.</p>
+        <p>You will no longer be able to sign in or access the portal while the account remains deactivated.</p>
+        ${
+          issuedBy
+            ? `<p style="font-size: 13px; color: #555555;">Updated by: ${escapeHtml(formatActorLabel(issuedBy))}</p>`
+            : ""
+        }
+        <p style="font-size: 13px; color: #555555;">If you believe this is a mistake, please contact your society admin.</p>
+      `
+    ),
+  };
+}
+
+/**
+ * Sent after a user successfully resets their password using a reset token.
+ */
+export function passwordResetSuccessTemplate({ name, loginUrl }) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const safeLoginUrl = escapeHtml(loginUrl);
+
+  return {
+    subject: "Your Nivas password has been reset",
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      "Your Nivas account password was reset successfully.",
+      `You can sign in here: ${loginUrl}`,
+      "",
+      "If you did not perform this change, please reset your password immediately or contact your society admin.",
+      "",
+      "— Nivas",
+    ].join("\n"),
+    html: simpleEmailHtml(
+      "Password Reset Successful",
+      `
+        <p>Hi ${safeName},</p>
+        <p>Your Nivas account password was reset successfully.</p>
+        <p><a href="${safeLoginUrl}">Sign In to Nivas</a></p>
+        <p style="font-size: 13px; color: #555555;">If you did not perform this change, please contact your society admin immediately.</p>
+      `
+    ),
+  };
+}
+
+/**
+ * Sent after an invited new user sets their password and activates their portal account.
+ */
+export function passwordSetupSuccessTemplate({ name, role, loginUrl }) {
+  const safeName = name ? escapeHtml(name) : "Member";
+  const safeLoginUrl = escapeHtml(loginUrl);
+  const roleLabel = String(role || "member");
+
+  return {
+    subject: "Welcome to Nivas — Your account is active",
+    text: [
+      `Hi ${name || "Member"},`,
+      "",
+      `Your Nivas portal password has been set and your ${roleLabel} account is now active.`,
+      `Sign in to your portal here: ${loginUrl}`,
+      "",
+      "— Nivas",
+    ].join("\n"),
+    html: simpleEmailHtml(
+      "Account Activated",
+      `
+        <p>Hi ${safeName},</p>
+        <p>Your password has been set and your <strong>${escapeHtml(roleLabel)}</strong> portal account is now active.</p>
+        <p><a href="${safeLoginUrl}">Sign In to Nivas</a></p>
+      `
+    ),
+  };
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
   userInvited: userInvitedTemplate,
+  accountDeactivated: accountDeactivatedTemplate,
+  passwordResetSuccess: passwordResetSuccessTemplate,
+  passwordSetupSuccess: passwordSetupSuccessTemplate,
   visitorPassCreated: visitorPassCreatedTemplate,
   visitorCheckedIn: visitorCheckedInTemplate,
   visitorCheckedOut: visitorCheckedOutTemplate,

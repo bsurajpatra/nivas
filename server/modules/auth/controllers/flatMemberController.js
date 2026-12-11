@@ -767,6 +767,8 @@ export async function updateMember(req, res, next) {
       isActive,
     } = req.body;
 
+    const wasActive = member.isActive !== false;
+
     if (isActive !== undefined) {
       const nextActive = Boolean(isActive);
       if (!nextActive && member._id.toString() === req.user.id) {
@@ -888,6 +890,17 @@ export async function updateMember(req, res, next) {
     }
 
     await member.save();
+
+    const justDeactivated = wasActive && member.isActive === false;
+    if (justDeactivated && member.email) {
+      const issuedBy = await resolveInvitingActor(req.user.id);
+      emitMailEvent(MAIL_EVENTS.USER_DEACTIVATED, {
+        to: member.email,
+        name: member.name,
+        role: member.role,
+        issuedBy,
+      });
+    }
 
     const updated = await User.findById(member._id)
       .select("-passwordHash -resetPasswordTokenHash -resetPasswordExpiresAt")

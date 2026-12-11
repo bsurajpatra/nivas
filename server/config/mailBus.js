@@ -11,6 +11,9 @@ import { mailTemplates } from "./mailTemplates.js";
 export const MAIL_EVENTS = Object.freeze({
   FORGOT_PASSWORD: "mail:forgotPassword",
   USER_INVITED: "mail:userInvited",
+  USER_DEACTIVATED: "mail:userDeactivated",
+  PASSWORD_RESET_SUCCESS: "mail:passwordResetSuccess",
+  PASSWORD_SETUP_SUCCESS: "mail:passwordSetupSuccess",
   VISITOR_PASS_CREATED: "mail:visitorPassCreated",
   VISITOR_CHECKED_IN: "mail:visitorCheckedIn",
   VISITOR_CHECKED_OUT: "mail:visitorCheckedOut",
@@ -79,6 +82,19 @@ const MAIL_BUILDERS = Object.freeze({
       issuedBy,
     });
   },
+  [MAIL_EVENTS.USER_DEACTIVATED]: ({ name, role, issuedBy }) =>
+    mailTemplates.accountDeactivated({ name, role, issuedBy }),
+  [MAIL_EVENTS.PASSWORD_RESET_SUCCESS]: ({ name }) =>
+    mailTemplates.passwordResetSuccess({
+      name,
+      loginUrl: `${env.clientUrl}/login`,
+    }),
+  [MAIL_EVENTS.PASSWORD_SETUP_SUCCESS]: ({ name, role }) =>
+    mailTemplates.passwordSetupSuccess({
+      name,
+      role,
+      loginUrl: `${env.clientUrl}/login`,
+    }),
   [MAIL_EVENTS.VISITOR_PASS_CREATED]: ({
     name,
     visitorName,

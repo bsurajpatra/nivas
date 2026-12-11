@@ -282,15 +282,32 @@ export async function resetPassword(req, res, next) {
       });
     }
 
+    const wasInviteSetup = user.invitePending === true;
+
     user.passwordHash = await bcrypt.hash(String(newPassword), BCRYPT_SALT_ROUNDS);
     user.invitePending = false;
     user.resetPasswordTokenHash = null;
     user.resetPasswordExpiresAt = null;
     await user.save();
 
+    if (user.email) {
+      emitMailEvent(
+        wasInviteSetup
+          ? MAIL_EVENTS.PASSWORD_SETUP_SUCCESS
+          : MAIL_EVENTS.PASSWORD_RESET_SUCCESS,
+        {
+          to: user.email,
+          name: user.name,
+          role: user.role,
+        }
+      );
+    }
+
     return res.status(200).json({
       success: true,
-      message: "Password has been reset successfully. You can now sign in.",
+      message: wasInviteSetup
+        ? "Account activated and password set successfully. You can now sign in."
+        : "Password has been reset successfully. You can now sign in.",
     });
   } catch (err) {
     return next(err);
