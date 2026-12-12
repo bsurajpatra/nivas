@@ -130,9 +130,9 @@ export default function NoticeFeed({ onUnreadCountChange }) {
       </div>
 
       <FeedbackBanner
+        floating
         feedback={feedback}
         onDismiss={clearFeedback}
-        className="mb-4"
       />
 
       {isInitialLoading && notices.length === 0 ? (
@@ -146,149 +146,148 @@ export default function NoticeFeed({ onUnreadCountChange }) {
       ) : (
         <>
           <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
-          <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
-            <thead className="bg-[#FAF8F4]">
-              <tr>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                >
-                  Title
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                >
-                  Category
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                >
-                  Audience
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                >
-                  Posted
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                >
-                  Status
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
-                >
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2DBD0] bg-white">
-              {notices.map((notice) => {
-                const isRead = checkIsRead(notice);
-                return (
-                  <tr
-                    key={notice._id}
-                    className={`transition hover:bg-[#FAF8F4]/75 ${
-                      isRead ? "opacity-85" : ""
-                    }`}
+            <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+              <thead className="bg-[#FAF8F4]">
+                <tr>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
                   >
-                    <td className="px-4 py-3 font-semibold text-[#18222B]">
-                      <div className="flex items-center gap-2">
-                        {notice.pinned && (
-                          <Pin
-                            className="h-3.5 w-3.5 shrink-0 text-[#D96B43]"
-                            aria-label="Pinned notice"
-                          />
-                        )}
-                        <span>{notice.title}</span>
-                        {notice.attachmentUrl && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#F1ECE4] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1E3A4C]">
-                            <Paperclip className="h-3 w-3" />
-                            {isPdfAttachment(notice) ? "PDF" : "Image"}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <StatusBadge status={notice.category || "General"} />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#1E3A4C]">
-                      {AUDIENCE_LABELS[notice.audienceVisibility] ||
-                        notice.audienceVisibility ||
-                        "All Society"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
-                      {notice.createdAt
-                        ? new Date(notice.createdAt).toLocaleDateString()
-                        : "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span
-                        className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                        style={{
-                          backgroundColor: isRead
-                            ? "var(--status-success-bg)"
-                            : "var(--status-warn-bg)",
-                          color: isRead
-                            ? "var(--status-success-fg)"
-                            : "var(--status-warn-fg)",
-                        }}
-                      >
-                        {isRead ? "Read" : "Unread"}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedNotice(notice)}
-                          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
-                          style={{ backgroundColor: "var(--brand-secondary)" }}
+                    Title
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                  >
+                    Category
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                  >
+                    Audience
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                  >
+                    Posted
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                  >
+                    Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-[#5A6872]"
+                  >
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                {notices.map((notice) => {
+                  const isRead = checkIsRead(notice);
+                  return (
+                    <tr
+                      key={notice._id}
+                      className={`transition hover:bg-[#FAF8F4]/75 ${isRead ? "opacity-85" : ""
+                        }`}
+                    >
+                      <td className="px-4 py-3 font-semibold text-[#18222B]">
+                        <div className="flex items-center gap-2">
+                          {notice.pinned && (
+                            <Pin
+                              className="h-3.5 w-3.5 shrink-0 text-[#D96B43]"
+                              aria-label="Pinned notice"
+                            />
+                          )}
+                          <span>{notice.title}</span>
+                          {notice.attachmentUrl && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F1ECE4] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1E3A4C]">
+                              <Paperclip className="h-3 w-3" />
+                              {isPdfAttachment(notice) ? "PDF" : "Image"}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <StatusBadge status={notice.category || "General"} />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-[#1E3A4C]">
+                        {AUDIENCE_LABELS[notice.audienceVisibility] ||
+                          notice.audienceVisibility ||
+                          "All Society"}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                        {notice.createdAt
+                          ? new Date(notice.createdAt).toLocaleDateString()
+                          : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span
+                          className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                          style={{
+                            backgroundColor: isRead
+                              ? "var(--status-success-bg)"
+                              : "var(--status-warn-bg)",
+                            color: isRead
+                              ? "var(--status-success-fg)"
+                              : "var(--status-warn-fg)",
+                          }}
                         >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>View</span>
-                        </button>
-
-                        {isRead ? (
-                          <span className="inline-flex items-center gap-1 rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-semibold text-[#5A6872]">
-                            <CheckCheck className="h-3.5 w-3.5 text-[#15803D]" />
-                            <span>Read</span>
-                          </span>
-                        ) : (
+                          {isRead ? "Read" : "Unread"}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            disabled={markingId === notice._id}
-                            onClick={() => handleMarkAsRead(notice)}
-                            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
-                            style={{ backgroundColor: "var(--brand-primary)" }}
+                            onClick={() => setSelectedNotice(notice)}
+                            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A4C]"
+                            style={{ backgroundColor: "var(--brand-secondary)" }}
                           >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>
-                              {markingId === notice._id
-                                ? "Saving..."
-                                : "Mark as Read"}
-                            </span>
+                            <Eye className="h-3.5 w-3.5" />
+                            <span>View</span>
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {(hasMore || isLoadingMore) && (
-          <div ref={sentinelRef}>
-            <DottedLoader />
+
+                          {isRead ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-[#E2DBD0] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-semibold text-[#5A6872]">
+                              <CheckCheck className="h-3.5 w-3.5 text-[#15803D]" />
+                              <span>Read</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={markingId === notice._id}
+                              onClick={() => handleMarkAsRead(notice)}
+                              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D96B43]"
+                              style={{ backgroundColor: "var(--brand-primary)" }}
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>
+                                {markingId === notice._id
+                                  ? "Saving..."
+                                  : "Mark as Read"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        )}
-      </>
+          {(hasMore || isLoadingMore) && (
+            <div ref={sentinelRef}>
+              <DottedLoader />
+            </div>
+          )}
+        </>
       )}
 
       {/* Notice Detail Modal */}
