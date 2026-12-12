@@ -912,6 +912,123 @@ export function flatVacatedTemplate({
   };
 }
 
+/**
+ * Sent by an admin to remind flat occupants about a Pending or Overdue due.
+ */
+export function dueReminderTemplate({
+  name,
+  flatLabel,
+  billingMonth,
+  amount,
+  status,
+  issuedBy,
+  portalUrl,
+}) {
+  const safeName = name ? escapeHtml(name) : "Resident";
+  const safePortalUrl = portalUrl ? escapeHtml(portalUrl) : "";
+
+  return {
+    subject: `Payment Reminder (${status}) — ${billingMonth} • ${flatLabel}`,
+    text: [
+      `Hi ${name || "Resident"},`,
+      "",
+      `This is a reminder for your ${String(status || "Pending").toLowerCase()} maintenance due:`,
+      `- Flat: ${flatLabel}`,
+      `- Billing Month: ${billingMonth}`,
+      `- Amount: INR ${amount}`,
+      `- Current Status: ${status}`,
+      issuedBy ? `Reminder sent by: ${formatActorLabel(issuedBy)}` : "",
+      portalUrl ? `Pay via Nivas Portal: ${portalUrl}` : "",
+      "",
+      "— Nivas",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: simpleEmailHtml(
+      "Maintenance Due Reminder",
+      `
+        <p>Hi ${safeName},</p>
+        <p>This is a friendly reminder regarding your unpaid maintenance due for <strong>${escapeHtml(flatLabel)}</strong>:</p>
+        <ul>
+          <li><strong>Billing Month:</strong> ${escapeHtml(billingMonth)}</li>
+          <li><strong>Amount:</strong> INR ${escapeHtml(amount)}</li>
+          <li><strong>Status:</strong> ${escapeHtml(status)}</li>
+        </ul>
+        ${
+          issuedBy
+            ? `<p style="font-size: 13px; color: #555555;">Reminder sent by: ${escapeHtml(formatActorLabel(issuedBy))}</p>`
+            : ""
+        }
+        ${
+          safePortalUrl
+            ? `<p><a href="${safePortalUrl}">Pay Now in Nivas</a></p>`
+            : ""
+        }
+      `
+    ),
+  };
+}
+
+/**
+ * Sent to flat occupants when a maintenance due is settled as Paid.
+ */
+export function duePaidTemplate({
+  name,
+  flatLabel,
+  billingMonth,
+  amount,
+  transactionRef,
+  paidAt,
+  paidBy,
+  portalUrl,
+}) {
+  const safeName = name ? escapeHtml(name) : "Resident";
+  const safePortalUrl = portalUrl ? escapeHtml(portalUrl) : "";
+  const paidDateText = formatDateTime(paidAt);
+
+  return {
+    subject: `Payment Receipt (${billingMonth}) — ${flatLabel}`,
+    text: [
+      `Hi ${name || "Resident"},`,
+      "",
+      `Your maintenance payment for ${flatLabel} has been recorded:`,
+      `- Billing Month: ${billingMonth}`,
+      `- Amount Paid: INR ${amount}`,
+      `- Transaction Ref: ${transactionRef || "—"}`,
+      `- Paid On: ${paidDateText}`,
+      paidBy ? `Recorded by: ${formatActorLabel(paidBy)}` : "",
+      portalUrl ? `View receipt in Nivas Portal: ${portalUrl}` : "",
+      "",
+      "— Nivas",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    html: simpleEmailHtml(
+      "Maintenance Payment Receipt",
+      `
+        <p>Hi ${safeName},</p>
+        <p>Your maintenance payment for <strong>${escapeHtml(flatLabel)}</strong> is confirmed:</p>
+        <ul>
+          <li><strong>Billing Month:</strong> ${escapeHtml(billingMonth)}</li>
+          <li><strong>Amount Paid:</strong> INR ${escapeHtml(amount)}</li>
+          <li><strong>Transaction Ref:</strong> <strong>${escapeHtml(transactionRef || "—")}</strong></li>
+          <li><strong>Paid On:</strong> ${escapeHtml(paidDateText)}</li>
+        </ul>
+        ${
+          paidBy
+            ? `<p style="font-size: 13px; color: #555555;">Recorded by: ${escapeHtml(formatActorLabel(paidBy))}</p>`
+            : ""
+        }
+        ${
+          safePortalUrl
+            ? `<p><a href="${safePortalUrl}">Open Nivas Portal</a></p>`
+            : ""
+        }
+      `
+    ),
+  };
+}
+
 // Registry exported for uniform access across mailBus.js.
 export const mailTemplates = Object.freeze({
   forgotPassword: forgotPasswordTemplate,
@@ -921,6 +1038,8 @@ export const mailTemplates = Object.freeze({
   passwordSetupSuccess: passwordSetupSuccessTemplate,
   flatOccupantAssigned: flatOccupantAssignedTemplate,
   flatVacated: flatVacatedTemplate,
+  dueReminder: dueReminderTemplate,
+  duePaid: duePaidTemplate,
   visitorPassCreated: visitorPassCreatedTemplate,
   visitorCheckedIn: visitorCheckedInTemplate,
   visitorCheckedOut: visitorCheckedOutTemplate,

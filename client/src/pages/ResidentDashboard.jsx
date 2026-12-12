@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import BookAmenityModal from "../components/BookAmenityModal";
 import DottedLoader from "../components/DottedLoader";
+import DuesManager from "../components/DuesManager";
 import FeedbackBanner from "../components/FeedbackBanner";
 import Navbar from "../components/Navbar";
 import NoticeFeed from "../components/NoticeFeed";
@@ -59,7 +60,7 @@ export default function ResidentDashboard() {
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
 
-  const [dues, setDues] = useState([]);
+  const [unpaidDuesCount, setUnpaidDuesCount] = useState(0);
   const [unreadNoticesCount, setUnreadNoticesCount] = useState(0);
   const [feedback, setFeedback, clearFeedback] = useAutoDismissMessage(5000);
 
@@ -87,10 +88,6 @@ export default function ResidentDashboard() {
       }
     },
   });
-
-  const unpaidDuesCount = dues.filter(
-    (item) => String(item.status).toLowerCase() !== "paid"
-  ).length;
 
   // Separate sidebar items for Amenities, Tickets, Visitor Passes, Dues, and Notices.
   const navItems = [
@@ -130,7 +127,9 @@ export default function ResidentDashboard() {
         ...(hasFlat
           ? [
               apiClient.get("/tickets", { params: { page: 1, limit: 1 } }),
-              apiClient.get("/dues"),
+              apiClient.get("/dues", {
+                params: { page: 1, limit: 1, includeCounts: "true" },
+              }),
             ]
           : []),
       ];
@@ -152,11 +151,11 @@ export default function ResidentDashboard() {
           );
         }
         if (duesRes?.status === "fulfilled") {
-          setDues(duesRes.value.data?.dues || []);
+          setUnpaidDuesCount(duesRes.value.data?.counts?.unpaidCount || 0);
         }
       } else {
         setOpenTicketsCount(0);
-        setDues([]);
+        setUnpaidDuesCount(0);
       }
 
       const firstRejected = results.find((res) => res.status === "rejected");
@@ -231,22 +230,6 @@ export default function ResidentDashboard() {
       setFeedback({
         type: "error",
         message: err.response?.data?.message || "Unable to verify fix.",
-      });
-    }
-  };
-
-  const handlePayDue = async (dueId) => {
-    try {
-      await apiClient.patch(`/dues/${dueId}/pay`);
-      setFeedback({
-        type: "success",
-        message: "Maintenance due paid successfully.",
-      });
-      loadDashboardData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || "Payment failed.",
       });
     }
   };
@@ -519,58 +502,13 @@ export default function ResidentDashboard() {
           )}
 
           {activeTab === "dues" && (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-[#18222B]">
-                <Receipt className="h-4 w-4 text-[#D96B43]" />
-                Monthly Maintenance Dues
-              </h2>
-              {!hasFlat ? (
-                <p className="text-sm text-[#5A6872]">
-                  A flat assignment is required before you can view or pay
-                  monthly maintenance dues.
-                </p>
-              ) : dues.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  No maintenance dues recorded.
-                </p>
-              ) : (
-                <div className="grid gap-3 md:grid-cols-2">
-                  {dues.map((due) => (
-                    <div
-                      key={due._id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-4"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[#18222B]">
-                          {due.billingMonth}
-                        </p>
-                        <p className="text-xs text-[#5A6872]">
-                          Amount: ₹{due.amount}
-                        </p>
-                        {due.transactionRef && (
-                          <p className="mt-0.5 font-mono text-[11px] text-[#5A6872]">
-                            Ref: {due.transactionRef}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={due.status} />
-                        {String(due.status).toLowerCase() !== "paid" && (
-                          <button
-                            type="button"
-                            onClick={() => handlePayDue(due._id)}
-                            className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
-                            style={{ backgroundColor: "var(--brand-primary)" }}
-                          >
-                            Pay Now
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+            <DuesManager
+              isAdmin={false}
+              flatRequired={!hasFlat}
+              onDataMutated={loadDashboardData}
+              onFeedback={setFeedback}
+              onClearFeedback={clearFeedback}
+            />
           )}
 
           {activeTab === "notices" && (

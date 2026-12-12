@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import AmenityModal, { formatTimeDisplay } from "../components/AmenityModal";
 import DottedLoader from "../components/DottedLoader";
+import DuesManager from "../components/DuesManager";
 import FeedbackBanner from "../components/FeedbackBanner";
 import FlatsManager from "../components/FlatsManager";
 import MembersManager from "../components/MembersManager";
@@ -82,7 +83,11 @@ export default function AdminDashboard() {
   const [technicians, setTechnicians] = useState([]);
   const [flats, setFlats] = useState([]);
   const [amenities, setAmenities] = useState([]);
-  const [dues, setDues] = useState([]);
+  const [duesCounts, setDuesCounts] = useState({
+    totalCount: 0,
+    unpaidCount: 0,
+    overdueCount: 0,
+  });
   const [dueSummary, setDueSummary] = useState({
     totalPending: 0,
     totalPaid: 0,
@@ -108,11 +113,6 @@ export default function AdminDashboard() {
   const [isNoticeCreateOpen, setIsNoticeCreateOpen] = useState(false);
   const [inspectedNotice, setInspectedNotice] = useState(null);
 
-  const [billingMonth, setBillingMonth] = useState(() =>
-    new Date().toISOString().slice(0, 7)
-  );
-  const [dueAmount, setDueAmount] = useState("3500");
-
   const adminTicketsFeed = useServerFeed({
     endpoint: "/tickets",
     itemsKey: "tickets",
@@ -135,12 +135,8 @@ export default function AdminDashboard() {
   const openTicketCount = adminTicketsFeed.counts?.openCount || 0;
   const activeTicketCount = adminTicketsFeed.counts?.activeCount || 0;
   const completedTicketCount = adminTicketsFeed.counts?.completedCount || 0;
-  const unpaidDuesCount = dues.filter(
-    (d) => String(d.status).toLowerCase() !== "paid"
-  ).length;
-  const overdueDuesCount = dues.filter(
-    (d) => String(d.status).toLowerCase() === "overdue"
-  ).length;
+  const unpaidDuesCount = duesCounts.unpaidCount || 0;
+  const overdueDuesCount = duesCounts.overdueCount || 0;
   const publishedNoticeCount = adminNoticesFeed.counts?.publishedCount || 0;
   const activeAmenitiesCount = amenities.filter(
     (a) => (a.operationalStatus || "active") === "active"
@@ -204,12 +200,20 @@ export default function AdminDashboard() {
   useDocumentTitle(`${activeLabel} — Admin`, openTicketCount);
 
   const loadAdminData = useCallback(async () => {
+    const currentBillingMonth = new Date().toISOString().slice(0, 7);
     const [techRes, flatsRes, amenitiesRes, duesRes, visitorsRes] =
       await Promise.allSettled([
         apiClient.get("/auth/technicians"),
         apiClient.get("/auth/flats"),
         apiClient.get("/bookings/amenities"),
-        apiClient.get("/dues"),
+        apiClient.get("/dues", {
+          params: {
+            page: 1,
+            limit: 1,
+            billingMonth: currentBillingMonth,
+            includeCounts: "true",
+          },
+        }),
         apiClient.get("/visitors", { params: { page: 1, limit: 1 } }),
       ]);
 
@@ -223,9 +227,15 @@ export default function AdminDashboard() {
       setAmenities(amenitiesRes.value.data?.amenities || []);
     }
     if (duesRes.status === "fulfilled") {
-      setDues(duesRes.value.data?.dues || []);
-      if (duesRes.value.data?.summary) {
-        setDueSummary(duesRes.value.data.summary);
+      if (duesRes.value.data?.counts) {
+        setDuesCounts({
+          totalCount: duesRes.value.data.counts.totalCount || 0,
+          unpaidCount: duesRes.value.data.counts.unpaidCount || 0,
+          overdueCount: duesRes.value.data.counts.overdueCount || 0,
+        });
+      }
+      if (duesRes.value.data?.filteredSummary) {
+        setDueSummary(duesRes.value.data.filteredSummary);
       }
     }
     if (visitorsRes.status === "fulfilled" && visitorsRes.value.data?.counts) {
@@ -355,39 +365,6 @@ export default function AdminDashboard() {
       setFeedback({
         type: "error",
         message: err.response?.data?.message || "Failed to delete notice.",
-      });
-    }
-  };
-
-  const handleGenerateDues = async (event) => {
-    event.preventDefault();
-    try {
-      const { data } = await apiClient.post("/dues/generate", {
-        billingMonth,
-        amount: Number(dueAmount),
-      });
-      setFeedback({
-        type: "success",
-        message: `Generated ${data.createdCount} new due(s) for ${billingMonth}.`,
-      });
-      loadAdminData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || "Failed to generate dues.",
-      });
-    }
-  };
-
-  const handleMarkDuePaid = async (dueId) => {
-    try {
-      await apiClient.patch(`/dues/${dueId}/pay`);
-      setFeedback({ type: "success", message: "Due marked as paid." });
-      loadAdminData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || "Failed to update due status.",
       });
     }
   };
@@ -599,8 +576,8 @@ export default function AdminDashboard() {
                   </div>
 
                   <p className="mt-3 text-xs text-[#5A6872]">
-                    {dues.length} billing record(s) tracked • {unpaidDuesCount}{" "}
-                    unpaid ({overdueDuesCount} overdue)
+                    {duesCounts.totalCount || 0} billing record(s) tracked •{" "}
+                    {unpaidDuesCount} unpaid ({overdueDuesCount} overdue)
                   </p>
                 </div>
 
@@ -1233,84 +1210,15 @@ export default function AdminDashboard() {
           )}
 
           {activeSection === "dues" && (
-            <section className="rounded-2xl border border-[#E2DBD0] bg-white p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-base font-bold text-[#18222B]">
-                    Society Dues Overview
-                  </h2>
-                  <p className="text-xs text-[#5A6872]">
-                    Paid: ₹{dueSummary.totalPaid} • Pending: ₹
-                    {dueSummary.totalPending} • Overdue: ₹
-                    {dueSummary.totalOverdue}
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={handleGenerateDues}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <input
-                    type="month"
-                    value={billingMonth}
-                    onChange={(e) => setBillingMonth(e.target.value)}
-                    className="rounded-xl border border-[#E2DBD0] px-3 py-1.5 text-xs"
-                    required
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    value={dueAmount}
-                    onChange={(e) => setDueAmount(e.target.value)}
-                    placeholder="Amount"
-                    className="w-24 rounded-xl border border-[#E2DBD0] px-3 py-1.5 text-xs"
-                    required
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white"
-                    style={{ backgroundColor: "var(--brand-primary)" }}
-                  >
-                    Generate Monthly Dues
-                  </button>
-                </form>
-              </div>
-
-              {dues.length === 0 ? (
-                <p className="text-sm text-[#5A6872]">
-                  No dues records available.
-                </p>
-              ) : (
-                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                  {dues.map((due) => (
-                    <div
-                      key={due._id}
-                      className="flex items-center justify-between rounded-xl border border-[#E2DBD0] bg-[#FAF8F4] p-3.5"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[#18222B]">
-                          Flat {due.flatId?.flatNumber || "—"} •{" "}
-                          {due.billingMonth}
-                        </p>
-                        <p className="text-xs text-[#5A6872]">₹{due.amount}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={due.status} />
-                        {String(due.status).toLowerCase() !== "paid" && (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkDuePaid(due._id)}
-                            className="text-xs font-semibold text-[#1E3A4C] hover:underline"
-                          >
-                            Mark Paid
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+            <DuesManager
+              flats={flats}
+              onDataMutated={() => {
+                loadAdminData();
+                adminNoticesFeed.refresh();
+              }}
+              onFeedback={setFeedback}
+              onClearFeedback={clearFeedback}
+            />
           )}
           {activeSection === "profile" && <ProfilePanel />}
         </main>

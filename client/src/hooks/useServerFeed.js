@@ -22,6 +22,7 @@ export function useServerFeed({
   errorMessage = "Unable to load records.",
   onError,
   onCountsChange,
+  onDataChange,
 }) {
   const [items, setItems] = useState([]);
   const [counts, setCounts] = useState({});
@@ -38,8 +39,10 @@ export function useServerFeed({
 
   const onErrorRef = useRef(onError);
   const onCountsChangeRef = useRef(onCountsChange);
+  const onDataChangeRef = useRef(onDataChange);
   onErrorRef.current = onError;
   onCountsChangeRef.current = onCountsChange;
+  onDataChangeRef.current = onDataChange;
 
   const extraParamsKey = JSON.stringify(extraParams);
   const stableExtraParams = useMemo(
@@ -98,6 +101,7 @@ export function useServerFeed({
         setCounts(nextCounts);
         setPagination(nextPagination);
         onCountsChangeRef.current?.(nextCounts);
+        onDataChangeRef.current?.(data);
       } catch (err) {
         if (reqId !== requestIdRef.current) return;
         onErrorRef.current?.(extractErrorMessage(err, errorMessage));

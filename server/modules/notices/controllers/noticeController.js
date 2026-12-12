@@ -30,7 +30,7 @@ const AUDIENCE_TARGET_ROLES = Object.freeze({
  * Resolves notice recipients by audienceVisibility and pushes one mail job per
  * unique email address onto the pooled FIFO mailBus queue without blocking HTTP.
  */
-async function queueNoticePublishedEmails(notice, actorUserId) {
+export async function queueNoticePublishedEmails(notice, actorUserId) {
   try {
     const targetRoles =
       AUDIENCE_TARGET_ROLES[notice.audienceVisibility] ||

@@ -43,6 +43,8 @@ const dueSchema = new mongoose.Schema(
 
 // Compound unique index ensures at most one due record exists per flat per billing month.
 dueSchema.index({ flatId: 1, billingMonth: 1 }, { unique: true });
+dueSchema.index({ billingMonth: 1, status: 1 });
+dueSchema.index({ status: 1 });
 
 const Due = mongoose.model("Due", dueSchema);
 export default Due;

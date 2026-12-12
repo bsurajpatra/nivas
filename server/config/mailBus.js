@@ -30,6 +30,8 @@ export const MAIL_EVENTS = Object.freeze({
   BOOKING_RESCHEDULED: "mail:bookingRescheduled",
   FLAT_OCCUPANT_ASSIGNED: "mail:flatOccupantAssigned",
   FLAT_VACATED: "mail:flatVacated",
+  DUE_REMINDER: "mail:dueReminder",
+  DUE_PAID: "mail:duePaid",
 });
 
 const mailTransporter = nodemailer.createTransport({
@@ -271,6 +273,28 @@ const MAIL_BUILDERS = Object.freeze({
       throw new Error("flatLabel is required for flatVacated mail event.");
     }
     return mailTemplates.flatVacated({
+      ...payload,
+      portalUrl: env.clientUrl,
+    });
+  },
+  [MAIL_EVENTS.DUE_REMINDER]: (payload) => {
+    if (!payload?.flatLabel || !payload?.billingMonth) {
+      throw new Error(
+        "flatLabel and billingMonth are required for dueReminder mail event."
+      );
+    }
+    return mailTemplates.dueReminder({
+      ...payload,
+      portalUrl: env.clientUrl,
+    });
+  },
+  [MAIL_EVENTS.DUE_PAID]: (payload) => {
+    if (!payload?.flatLabel || !payload?.billingMonth) {
+      throw new Error(
+        "flatLabel and billingMonth are required for duePaid mail event."
+      );
+    }
+    return mailTemplates.duePaid({
       ...payload,
       portalUrl: env.clientUrl,
     });
