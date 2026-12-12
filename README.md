@@ -281,3 +281,9 @@ During the development of Nivas, the **Code0** extension served as a pair-progra
    - Built a complete sandbox checkout workflow (`/dues/:id/checkout` → `/payment-gateway` → `/transactions/:sessionId/complete` → portal fallback redirect) supporting simulated `Success`, `Failure` (with selectable failure reasons), and cancellation outcomes while logging every attempt in a paginated **Payment Transaction Log** and emailing settlement receipts.
 5. **Cross-Portal UI Unification, URL State Sync, and Non-Shifting Notifications (`DuesManager.jsx`, `usePersistentSection.js`, `FeedbackBanner.jsx`):**
    - Extracted shared components (`DuesManager`, `VisitorPassManager`, `TicketTable`) reused across Admin and Resident/Guard views, added `?tab=` URL persistence via `usePersistentSection` so browser refreshes preserve the active section, and converted page-level alerts into a top-center floating toast (`FeedbackBanner`) while keeping modal/auth validation errors inline.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details (Copyright © 2026 B Suraj Patra).
