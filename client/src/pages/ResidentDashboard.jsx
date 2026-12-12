@@ -39,13 +39,26 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { usePersistentSection } from "../hooks/usePersistentSection";
 import { useServerFeed } from "../hooks/useServerFeed";
+
+const RESIDENT_SECTIONS = [
+  "bookings",
+  "tickets",
+  "visitors",
+  "dues",
+  "notices",
+  "profile",
+];
 
 export default function ResidentDashboard() {
   const { user } = useAuth();
   const hasFlat = Boolean(user?.flatId);
 
-  const [activeTab, setActiveTab] = useState("bookings");
+  const [activeTab, setActiveTab] = usePersistentSection(
+    "bookings",
+    RESIDENT_SECTIONS
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 

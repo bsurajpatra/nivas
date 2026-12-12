@@ -17,9 +17,15 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { usePersistentSection } from "../hooks/usePersistentSection";
+
+const GUARD_SECTIONS = ["verify", "history", "notices", "profile"];
 
 export default function GuardGate() {
-  const [activeSection, setActiveSection] = useState("verify");
+  const [activeSection, setActiveSection] = usePersistentSection(
+    "verify",
+    GUARD_SECTIONS
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 

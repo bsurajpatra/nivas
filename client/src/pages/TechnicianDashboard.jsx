@@ -17,9 +17,15 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { usePersistentSection } from "../hooks/usePersistentSection";
+
+const TECHNICIAN_SECTIONS = ["queue", "completed", "notices", "profile"];
 
 export default function TechnicianDashboard() {
-  const [activeSection, setActiveSection] = useState("queue");
+  const [activeSection, setActiveSection] = usePersistentSection(
+    "queue",
+    TECHNICIAN_SECTIONS
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 

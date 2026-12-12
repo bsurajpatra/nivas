@@ -50,6 +50,7 @@ import {
   useAutoDismissMessage,
 } from "../hooks/useAutoDismissMessage";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { usePersistentSection } from "../hooks/usePersistentSection";
 import { useServerFeed } from "../hooks/useServerFeed";
 
 const AMENITY_AUDIENCE_OPTIONS = [
@@ -75,8 +76,23 @@ const NOTICE_LISTING_OPTIONS = [
   { value: "hidden", label: "Hidden" },
 ];
 
+const ADMIN_SECTIONS = [
+  "overview",
+  "tickets",
+  "amenities",
+  "visitors",
+  "flats",
+  "members",
+  "notices",
+  "dues",
+  "profile",
+];
+
 export default function AdminDashboard() {
-  const [activeSection, setActiveSection] = useState("overview");
+  const [activeSection, setActiveSection] = usePersistentSection(
+    "overview",
+    ADMIN_SECTIONS
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
