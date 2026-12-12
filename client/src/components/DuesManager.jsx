@@ -4,10 +4,12 @@
  * table with inline amount editing, status toggles, payment reminders, deletion
  * for unpaid records, and server-paginated infinite scroll via useServerFeed.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Check,
   CheckCircle2,
+  History,
   Mail,
   Pencil,
   Plus,
@@ -24,6 +26,20 @@ import SearchBar from "./SearchBar";
 import StatusBadge from "./StatusBadge";
 
 const DUE_STATUS_FILTERS = ["Pending", "Overdue", "Paid"];
+const TXN_STATUS_FILTERS = ["Success", "Failed", "Initiated"];
+
+function formatDateTimeShort(value) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return parsed.toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 function formatDateShort(value) {
   if (!value) return "—";
@@ -48,11 +64,14 @@ export default function DuesManager({
   onFeedback,
   onClearFeedback,
 }) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const defaultMonth = isAdmin ? getCurrentBillingMonth() : "";
   const [dueSearch, setDueSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [monthFilter, setMonthFilter] = useState(defaultMonth);
   const [blockFilter, setBlockFilter] = useState("");
+  const [txnStatusFilter, setTxnStatusFilter] = useState("");
 
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [filteredSummary, setFilteredSummary] = useState(null);
@@ -90,6 +109,64 @@ export default function DuesManager({
       }
     },
   });
+
+  const transactionsFeed = useServerFeed({
+    endpoint: "/dues/transactions",
+    itemsKey: "transactions",
+    extraParams: {
+      ...(txnStatusFilter ? { status: txnStatusFilter } : {}),
+    },
+    pageSize: 5,
+    enabled: !isAdmin && !flatRequired,
+    errorMessage: "Unable to load payment transaction log.",
+    onError: (message) => onFeedback?.({ type: "error", message }),
+  });
+
+  const paymentStatusParam = searchParams.get("paymentStatus");
+  const paymentSessionParam = searchParams.get("session");
+
+  useEffect(() => {
+    if (isAdmin || !paymentStatusParam) return;
+
+    if (paymentStatusParam === "success") {
+      onFeedback?.({
+        type: "success",
+        message: `Payment successful${
+          paymentSessionParam ? ` (${paymentSessionParam})` : ""
+        }. Confirmation receipt has been emailed.`,
+      });
+    } else if (paymentStatusParam === "failed") {
+      onFeedback?.({
+        type: "error",
+        message: `Payment failed or cancelled${
+          paymentSessionParam ? ` (${paymentSessionParam})` : ""
+        }. Review the transaction log below and retry.`,
+      });
+    }
+
+    duesFeed.refresh();
+    transactionsFeed.refresh();
+    onDataMutated?.();
+
+    setSearchParams(
+      (prev) => {
+        const updated = new URLSearchParams(prev);
+        updated.delete("paymentStatus");
+        updated.delete("session");
+        return updated;
+      },
+      { replace: true }
+    );
+  }, [
+    isAdmin,
+    paymentStatusParam,
+    paymentSessionParam,
+    onFeedback,
+    onDataMutated,
+    setSearchParams,
+    duesFeed.refresh,
+    transactionsFeed.refresh,
+  ]);
 
   const handleSaveMonthlyAmount = async () => {
     onClearFeedback?.();
@@ -129,7 +206,33 @@ export default function DuesManager({
 
   const refreshDuesAndParent = () => {
     duesFeed.refresh();
+    if (!isAdmin) {
+      transactionsFeed.refresh();
+    }
     onDataMutated?.();
+  };
+
+  const handlePayNowRedirect = async (dueId) => {
+    onClearFeedback?.();
+    try {
+      setBusyDueId(dueId);
+      const { data } = await apiClient.post(`/dues/${dueId}/checkout`);
+      if (data?.gatewayUrl) {
+        navigate(data.gatewayUrl);
+        return;
+      }
+      onFeedback?.({
+        type: "error",
+        message: "Unable to initiate payment gateway session.",
+      });
+    } catch (err) {
+      onFeedback?.({
+        type: "error",
+        message: extractErrorMessage(err, "Failed to open payment gateway."),
+      });
+    } finally {
+      setBusyDueId(null);
+    }
   };
 
   const handleGenerateDues = async (payload) => {
@@ -642,14 +745,14 @@ export default function DuesManager({
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleMarkPaid(due._id)}
+                              onClick={() => handlePayNowRedirect(due._id)}
                               className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-95 disabled:opacity-60"
                               style={{
                                 backgroundColor: "var(--brand-primary)",
                               }}
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              {isBusy ? "Paying..." : "Pay Now"}
+                              {isBusy ? "Redirecting..." : "Pay Now"}
                             </button>
                           ) : (
                             <div className="inline-flex items-center justify-end gap-1.5">
@@ -759,6 +862,116 @@ export default function DuesManager({
           </>
         )}
       </section>
+
+      {!isAdmin && (
+        <section className="mt-5 rounded-2xl border border-[#E2DBD0] bg-white p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-base font-bold text-[#18222B]">
+                <History className="h-4 w-4 text-[#D96B43]" />
+                Payment Transaction Log
+              </h3>
+              <p className="text-xs text-[#5A6872]">
+                All payment gateway attempts, successes, and failure reasons for
+                your flat.
+              </p>
+            </div>
+
+            <select
+              value={txnStatusFilter}
+              onChange={(e) => setTxnStatusFilter(e.target.value)}
+              aria-label="Filter transaction log by status"
+              className="rounded-lg border border-[#E2DBD0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#18222B] outline-none focus:border-[#D96B43]"
+            >
+              <option value="">All Attempts</option>
+              {TXN_STATUS_FILTERS.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {transactionsFeed.isInitialLoading &&
+          transactionsFeed.items.length === 0 ? (
+            <DottedLoader label="Loading transaction log..." />
+          ) : transactionsFeed.items.length === 0 ? (
+            <p className="text-sm text-[#5A6872]">
+              No payment gateway transactions recorded yet.
+            </p>
+          ) : (
+            <>
+              <div className="overflow-x-auto rounded-xl border border-[#E2DBD0]">
+                <table className="min-w-full divide-y divide-[#E2DBD0] text-left text-sm">
+                  <thead className="bg-[#FAF8F4]">
+                    <tr>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                        Date & Time
+                      </th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                        Billing Month
+                      </th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                        Amount
+                      </th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                        Method
+                      </th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                        Status
+                      </th>
+                      <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#5A6872]">
+                        Reference / Remarks
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2DBD0] bg-white">
+                    {transactionsFeed.items.map((txn) => (
+                      <tr
+                        key={txn._id}
+                        className="transition hover:bg-[#FAF8F4]/75"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                          {formatDateTimeShort(txn.completedAt || txn.createdAt)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-[#18222B]">
+                          {txn.billingMonth}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-[#18222B]">
+                          ₹{txn.amount}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5A6872]">
+                          {txn.paymentMethod || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <StatusBadge status={txn.status} />
+                        </td>
+                        <td className="px-4 py-3 text-xs text-[#5A6872]">
+                          <p className="font-mono text-[11px] text-[#18222B]">
+                            {txn.transactionRef || txn.gatewaySessionId}
+                          </p>
+                          {txn.failureReason && (
+                            <p className="mt-0.5 text-[11px] text-[#B91C1C]">
+                              {txn.failureReason}
+                            </p>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {(transactionsFeed.hasMore ||
+                transactionsFeed.isLoadingMore) && (
+                <div ref={transactionsFeed.sentinelRef}>
+                  <DottedLoader />
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       {isAdmin && (
         <GenerateDuesModal

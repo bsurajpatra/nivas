@@ -3,6 +3,7 @@
  * pagination & filtering, idempotent monthly due generation, edit/delete/reminder
  * workflows, and payment settlement.
  */
+import crypto from "node:crypto";
 import mongoose from "mongoose";
 import {
   enqueueBulkMailEvents,
@@ -22,6 +23,10 @@ import DueConfig, {
   DEFAULT_MONTHLY_DUE_AMOUNT,
   DEFAULT_MONTHLY_DUE_KEY,
 } from "../models/DueConfig.js";
+import PaymentTransaction, {
+  PAYMENT_METHODS,
+  PAYMENT_TRANSACTION_STATUSES,
+} from "../models/PaymentTransaction.js";
 
 async function getSavedMonthlyAmount() {
   const config = await DueConfig.findOne({ key: DEFAULT_MONTHLY_DUE_KEY })
@@ -679,9 +684,349 @@ export async function remindDue(req, res, next) {
   }
 }
 
+async function settleDueAndSendReceipt({ due, transactionRef, actorUserId }) {
+  const flatObjectId = due.flatId?._id || due.flatId;
+  due.status = "Paid";
+  due.paidAt = new Date();
+  due.transactionRef = transactionRef;
+  await due.save();
+
+  if (flatObjectId) {
+    await queueFlatDueEmails({
+      eventName: MAIL_EVENTS.DUE_PAID,
+      actorUserId,
+      entries: [
+        {
+          flatId: flatObjectId,
+          payload: {
+            flatLabel: formatFlatLabel(due.flatId),
+            billingMonth: due.billingMonth,
+            amount: due.amount,
+            transactionRef: due.transactionRef,
+            paidAt: due.paidAt,
+          },
+        },
+      ],
+    });
+  }
+}
+
+/**
+ * POST /api/dues/:id/checkout (resident own flat or admin)
+ * Initiates a mock payment gateway session and logs an Initiated transaction.
+ */
+export async function createDueCheckout(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid due ID.",
+      });
+    }
+
+    const due = await Due.findById(id).populate("flatId", "block flatNumber");
+    if (!due) {
+      return res.status(404).json({
+        success: false,
+        message: "Due record not found.",
+      });
+    }
+
+    const flatObjectId = due.flatId?._id || due.flatId;
+    if (
+      req.user.role === "resident" &&
+      String(flatObjectId) !== String(req.user.flatId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: you can only pay dues for your own flat.",
+      });
+    }
+
+    if (due.status === "Paid") {
+      return res.status(400).json({
+        success: false,
+        message: "This due has already been paid.",
+      });
+    }
+
+    const gatewaySessionId = `PG-SES-${Date.now()}-${crypto
+      .randomBytes(3)
+      .toString("hex")
+      .toUpperCase()}`;
+
+    const transaction = await PaymentTransaction.create({
+      dueId: due._id,
+      flatId: flatObjectId,
+      userId: req.user.id,
+      billingMonth: due.billingMonth,
+      amount: due.amount,
+      gatewaySessionId,
+      paymentMethod: "Mock Gateway",
+      status: "Initiated",
+    });
+
+    return res.status(201).json({
+      success: true,
+      transaction,
+      gatewayUrl: `/payment-gateway?session=${encodeURIComponent(
+        gatewaySessionId
+      )}`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * GET /api/dues/transactions/:sessionId (resident own flat or admin)
+ * Loads details for a mock payment gateway session.
+ */
+export async function getPaymentSession(req, res, next) {
+  try {
+    const sessionId = String(req.params.sessionId || "").trim();
+    if (!sessionId) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment session ID is required.",
+      });
+    }
+
+    const transaction = await PaymentTransaction.findOne({
+      gatewaySessionId: sessionId,
+    })
+      .populate("dueId", "billingMonth amount status paidAt transactionRef")
+      .populate("flatId", "block flatNumber")
+      .populate("userId", "name email")
+      .lean();
+
+    if (!transaction) {
+      return res.status(404).json({
+        success: false,
+        message: "Payment session not found.",
+      });
+    }
+
+    const flatObjectId = transaction.flatId?._id || transaction.flatId;
+    if (
+      req.user.role === "resident" &&
+      String(flatObjectId) !== String(req.user.flatId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: this payment session belongs to another flat.",
+      });
+    }
+
+    return res.status(200).json({ success: true, transaction });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/dues/transactions/:sessionId/complete (resident own flat or admin)
+ * Resolves a mock gateway session as Success or Failure, updates the transaction log,
+ * settles the Due (on success only), dispatches payment confirmation email, and returns
+ * the portal fallback redirectUrl.
+ */
+export async function completeDuePayment(req, res, next) {
+  try {
+    const sessionId = String(req.params.sessionId || "").trim();
+    const {
+      outcome,
+      paymentMethod = "UPI",
+      failureReason = "",
+    } = req.body || {};
+
+    if (!["success", "failure"].includes(outcome)) {
+      return res.status(400).json({
+        success: false,
+        message: "outcome must be 'success' or 'failure'.",
+      });
+    }
+
+    const resolvedMethod = PAYMENT_METHODS.includes(paymentMethod)
+      ? paymentMethod
+      : "UPI";
+
+    const transaction = await PaymentTransaction.findOne({
+      gatewaySessionId: sessionId,
+    });
+    if (!transaction) {
+      return res.status(404).json({
+        success: false,
+        message: "Payment session not found.",
+      });
+    }
+
+    if (
+      req.user.role === "resident" &&
+      String(transaction.flatId) !== String(req.user.flatId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: this payment session belongs to another flat.",
+      });
+    }
+
+    if (transaction.status !== "Initiated") {
+      return res.status(400).json({
+        success: false,
+        message: `This payment session has already completed as ${transaction.status}.`,
+      });
+    }
+
+    const due = await Due.findById(transaction.dueId).populate(
+      "flatId",
+      "block flatNumber"
+    );
+    if (!due) {
+      return res.status(404).json({
+        success: false,
+        message: "Associated due record was not found.",
+      });
+    }
+
+    const portalBase = req.user.role === "admin" ? "/admin" : "/resident";
+
+    if (outcome === "success") {
+      if (due.status === "Paid") {
+        transaction.status = "Failed";
+        transaction.paymentMethod = resolvedMethod;
+        transaction.transactionRef = `NVS-FAIL-${Date.now()}`;
+        transaction.failureReason = "Due was already settled earlier.";
+        transaction.completedAt = new Date();
+        await transaction.save();
+
+        return res.status(409).json({
+          success: false,
+          message: "This due was already paid.",
+          transaction,
+          redirectUrl: `${portalBase}?tab=dues&paymentStatus=failed&session=${encodeURIComponent(
+            sessionId
+          )}`,
+        });
+      }
+
+      const txnRef = `NVS-TXN-${Date.now()}`;
+      transaction.status = "Success";
+      transaction.paymentMethod = resolvedMethod;
+      transaction.transactionRef = txnRef;
+      transaction.failureReason = "";
+      transaction.completedAt = new Date();
+      await transaction.save();
+
+      await settleDueAndSendReceipt({
+        due,
+        transactionRef: txnRef,
+        actorUserId: req.user.id,
+      });
+
+      return res.status(200).json({
+        success: true,
+        transaction,
+        due,
+        redirectUrl: `${portalBase}?tab=dues&paymentStatus=success&session=${encodeURIComponent(
+          sessionId
+        )}`,
+      });
+    }
+
+    transaction.status = "Failed";
+    transaction.paymentMethod = resolvedMethod;
+    transaction.transactionRef = `NVS-FAIL-${Date.now()}`;
+    transaction.failureReason =
+      String(failureReason || "").trim() || "Payment declined by bank.";
+    transaction.completedAt = new Date();
+    await transaction.save();
+
+    return res.status(200).json({
+      success: true,
+      transaction,
+      due,
+      redirectUrl: `${portalBase}?tab=dues&paymentStatus=failed&session=${encodeURIComponent(
+        sessionId
+      )}`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * GET /api/dues/transactions (resident own flat or admin)
+ * Returns paginated transaction success/failure/initiated logs sorted newest first.
+ */
+export async function listDueTransactions(req, res, next) {
+  try {
+    const isResident = req.user.role === "resident";
+    if (isResident && !req.user.flatId) {
+      return res.status(400).json({
+        success: false,
+        message: "Resident account is not linked to a flat.",
+      });
+    }
+
+    const { status, billingMonth, dueId } = req.query;
+    const { isPaginated, page, limit, skip } = parsePaginationQuery(req.query);
+
+    const match = {};
+    if (isResident) {
+      match.flatId = new mongoose.Types.ObjectId(req.user.flatId);
+    } else if (req.query.flatId && mongoose.Types.ObjectId.isValid(req.query.flatId)) {
+      match.flatId = new mongoose.Types.ObjectId(req.query.flatId);
+    }
+
+    if (dueId && mongoose.Types.ObjectId.isValid(dueId)) {
+      match.dueId = new mongoose.Types.ObjectId(dueId);
+    }
+    if (status && PAYMENT_TRANSACTION_STATUSES.includes(status)) {
+      match.status = status;
+    }
+    if (billingMonth && /^\d{4}-\d{2}$/.test(String(billingMonth))) {
+      match.billingMonth = String(billingMonth);
+    }
+
+    if (isPaginated) {
+      const [transactions, totalItems] = await Promise.all([
+        PaymentTransaction.find(match)
+          .populate("flatId", "block flatNumber")
+          .populate("userId", "name email")
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        PaymentTransaction.countDocuments(match),
+      ]);
+      const pagination = buildPaginationMeta(totalItems, page, limit);
+      return res.status(200).json({
+        success: true,
+        transactions,
+        pagination,
+      });
+    }
+
+    const transactions = await PaymentTransaction.find(match)
+      .populate("flatId", "block flatNumber")
+      .populate("userId", "name email")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      transactions,
+      pagination: null,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 /**
  * PATCH /api/dues/:id/pay (resident own flat or admin)
- * Marks a Pending or Overdue due as Paid with paidAt timestamp and transactionRef.
+ * Directly settles a due (used by Admin Mark Paid) and records a Success log entry.
  */
 export async function payDue(req, res, next) {
   try {
@@ -714,27 +1059,28 @@ export async function payDue(req, res, next) {
       });
     }
 
-    due.status = "Paid";
-    due.paidAt = new Date();
-    due.transactionRef = `NVS-TXN-${Date.now()}`;
-    await due.save();
+    const txnRef = `NVS-TXN-${Date.now()}`;
+    await settleDueAndSendReceipt({
+      due,
+      transactionRef: txnRef,
+      actorUserId: req.user.id,
+    });
 
     if (flatObjectId) {
-      await queueFlatDueEmails({
-        eventName: MAIL_EVENTS.DUE_PAID,
-        actorUserId: req.user.id,
-        entries: [
-          {
-            flatId: flatObjectId,
-            payload: {
-              flatLabel: formatFlatLabel(due.flatId),
-              billingMonth: due.billingMonth,
-              amount: due.amount,
-              transactionRef: due.transactionRef,
-              paidAt: due.paidAt,
-            },
-          },
-        ],
+      await PaymentTransaction.create({
+        dueId: due._id,
+        flatId: flatObjectId,
+        userId: req.user.id,
+        billingMonth: due.billingMonth,
+        amount: due.amount,
+        gatewaySessionId: `ADM-${Date.now()}-${crypto
+          .randomBytes(2)
+          .toString("hex")
+          .toUpperCase()}`,
+        transactionRef: txnRef,
+        paymentMethod: "Admin Settlement",
+        status: "Success",
+        completedAt: due.paidAt,
       });
     }
 

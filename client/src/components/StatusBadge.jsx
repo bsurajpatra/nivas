@@ -6,6 +6,7 @@ const STATUS_STYLE_MAP = {
   // Success / live / published states
   verified: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   paid: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
+  success: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   confirmed: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   resolved: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
   published: { bg: "var(--status-success-bg)", fg: "var(--status-success-fg)" },
@@ -14,6 +15,7 @@ const STATUS_STYLE_MAP = {
 
   // Active / warning / draft states
   "in progress": { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
+  initiated: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   assigned: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   pending: { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
   "invite pending": { bg: "var(--status-warn-bg)", fg: "var(--status-warn-fg)" },
@@ -29,6 +31,7 @@ const STATUS_STYLE_MAP = {
   // Open / danger / hidden / archived states
   open: { bg: "#FCE7DC", fg: "#C25A34" },
   overdue: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
+  failed: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
   cancelled: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
   expired: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },
   hidden: { bg: "var(--status-danger-bg)", fg: "var(--status-danger-fg)" },

@@ -5,9 +5,13 @@ import { Router } from "express";
 import authenticate from "../../../middleware/auth.js";
 import authorizeRoles from "../../../middleware/rbac.js";
 import {
+  completeDuePayment,
+  createDueCheckout,
   deleteDue,
   generateMonthlyDues,
+  getPaymentSession,
   listDues,
+  listDueTransactions,
   payDue,
   remindDue,
   updateDue,
@@ -17,6 +21,24 @@ import {
 const router = Router();
 
 router.get("/", authenticate, authorizeRoles("resident", "admin"), listDues);
+router.get(
+  "/transactions",
+  authenticate,
+  authorizeRoles("resident", "admin"),
+  listDueTransactions
+);
+router.get(
+  "/transactions/:sessionId",
+  authenticate,
+  authorizeRoles("resident", "admin"),
+  getPaymentSession
+);
+router.post(
+  "/transactions/:sessionId/complete",
+  authenticate,
+  authorizeRoles("resident", "admin"),
+  completeDuePayment
+);
 router.patch(
   "/settings",
   authenticate,
@@ -28,6 +50,12 @@ router.post(
   authenticate,
   authorizeRoles("admin"),
   generateMonthlyDues
+);
+router.post(
+  "/:id/checkout",
+  authenticate,
+  authorizeRoles("resident", "admin"),
+  createDueCheckout
 );
 router.patch("/:id", authenticate, authorizeRoles("admin"), updateDue);
 router.delete("/:id", authenticate, authorizeRoles("admin"), deleteDue);

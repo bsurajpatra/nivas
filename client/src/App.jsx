@@ -11,6 +11,7 @@ import ResidentDashboard from "./pages/ResidentDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import TechnicianDashboard from "./pages/TechnicianDashboard";
 import GuardGate from "./pages/GuardGate";
+import MockPaymentGateway from "./pages/MockPaymentGateway";
 import Profile from "./pages/Profile";
 
 const ROLE_HOME_ROUTE = {
@@ -100,6 +101,14 @@ export default function App() {
                 allowedRoles={["resident", "admin", "technician", "guard"]}
               >
                 <Profile />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/payment-gateway"
+            element={
+              <ProtectedRoute allowedRoles={["resident", "admin"]}>
+                <MockPaymentGateway />
               </ProtectedRoute>
             }
           />
